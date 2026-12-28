@@ -9,6 +9,7 @@
     "test:ui": "node test/ui-shots.js",
     "test:board-search": "node --test --test-concurrency=1 test/board-search/*.test.js",
     "test:banners": "node --test --test-concurrency=1 test/banner-stack/*.test.js",
+    "test:working-crab": "node --test --test-concurrency=1 test/working-crab/*.test.js",
     "pack": "electron-packager . ClaudeTaskTracker --platform=darwin --out=dist --overwrite --app-bundle-id=local.claudetasktracker --ignore=^/test --ignore=^/docs --ignore=^/dist"
   },
   "devDependencies": {

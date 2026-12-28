@@ -8,6 +8,7 @@
     "test": "node --test --test-force-exit test/*.test.js test/search/*.test.js",
     "test:ui": "node test/ui-shots.js",
     "test:board-search": "node --test --test-concurrency=1 test/board-search/*.test.js",
+    "test:banners": "node --test --test-concurrency=1 test/banner-stack/*.test.js",
     "pack": "electron-packager . ClaudeTaskTracker --platform=darwin --out=dist --overwrite --app-bundle-id=local.claudetasktracker --ignore=^/test --ignore=^/docs --ignore=^/dist"
   },
   "devDependencies": {

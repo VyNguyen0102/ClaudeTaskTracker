@@ -1,0 +1,20 @@
+{
+  "name": "claude-task-tracker",
+  "version": "0.1.0",
+  "description": "Bảng task cho Claude Code",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test --test-force-exit test/*.test.js",
+    "test:ui": "node test/ui-shots.js",
+    "pack": "electron-packager . ClaudeTaskTracker --platform=darwin --out=dist --overwrite --app-bundle-id=local.claudetasktracker --ignore=^/test --ignore=^/docs --ignore=^/dist"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "electron": "^45.8.2",
+    "playwright": "^1.66.1"
+  },
+  "productName": "ClaudeTaskTracker",
+  "private": true
+}

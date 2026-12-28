@@ -50,6 +50,7 @@ module.exports = {
       const last = out.trim().split('\n').filter(Boolean).pop() || '';
       L.message = ok ? '' : err ? (err.code === 'ENOENT' ? `Không tìm thấy lệnh ${plan[0]}` : err.message) : L.message ? L.message : last.replace(/^Paste code here.*?>\s*/, '').replace(/https:\/\/\S+/g, '').slice(0, 400) || 'Chưa đăng nhập được';
       if (ok && kind === 'claude') this.retryAuthErrors();
+      if (ok && kind === 'github') for (const p of this.db.all('SELECT id FROM projects')) this.retryRepoErrors(p.id);
       this.changed();
     };
     child.on('error', (e) => end(null, e)); child.on('close', (c) => end(c));
@@ -95,7 +96,7 @@ module.exports = {
     const r = kind === 'claude' ? await run(this.claudeBin, ['auth', 'status'], { env: this.env, timeout: 20000 }) : await run(this.ghBin, ['auth', 'status', '--hostname', 'github.com'], { env: this.env, timeout: 20000 });
     return r.code === 0;
   },
-  retryRepoErrors(id) { for (const t of this.db.all("SELECT id FROM tasks WHERE project_id=? AND error LIKE 'Không lấy được nhánh%'", id)) try { this.retry({ taskId: t.id }); } catch {} },
+  retryRepoErrors(id) { for (const t of this.db.all("SELECT id FROM tasks WHERE project_id=? AND (error LIKE 'Không lấy được nhánh%' OR error LIKE 'Project chưa nối%')", id)) try { this.retry({ taskId: t.id }); } catch {} },
   retryAuthErrors() {
     const like = 'Claude Code chưa đăng nhập%';
     for (const t of this.db.all('SELECT id FROM tasks WHERE error LIKE ?', like)) try { this.retry({ taskId: t.id }); } catch {}
@@ -159,13 +160,25 @@ module.exports = {
       }
       const branch = await git('rev-parse', '--abbrev-ref', 'HEAD');
       if (branch === 'HEAD') throw new Error('Repo không ở nhánh nào. Hãy chuyển về nhánh chính rồi thử lại.');
-      const r = await run(this.ghBin, ['repo', 'create', name, isPrivate === false ? '--public' : '--private', '--source', p.folder, '--remote', 'origin', '--push'], { cwd: p.folder, timeout: 300000, env: { ...this.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } });
+      const r = await run(this.ghBin, ['repo', 'create', name, isPrivate === false ? '--public' : '--private', '--source', p.folder, '--remote', 'origin'], { cwd: p.folder, timeout: 300000, env: { ...this.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } });
       if (r.code) throw new Error(`Không tạo được repo: ${r.out.trim().slice(0, 800)}`);
-      this.db.update('projects', id, { main_branch: branch }); this.retryRepoErrors(id); this.changed();
+      this.db.update('projects', id, { main_branch: branch });
+      const pushed = await this.pushRetry(p.folder, ['-u', 'origin', branch]);
+      if (pushed.code) throw new Error(`Đã tạo repo nhưng chưa đẩy được code lên. Bấm "Đẩy lên" ở thanh nhắc để thử lại.\n${pushed.out.trim().slice(0, 400)}`); this.retryRepoErrors(id); this.changed();
     });
   },
+  // Repo vừa tạo và gói lớn hay bị GitHub ngắt giữa chừng: gửi nguyên gói, thử lại, rồi đổi sang HTTP/1.1.
+  async pushRetry(cwd, args) {
+    let r;
+    for (const extra of [[], [], ['-c', 'http.version=HTTP/1.1'], ['-c', 'http.version=HTTP/1.1']]) {
+      if (r) await new Promise((z) => setTimeout(z, this.retryDelay ?? 3000));
+      r = await this.git(cwd, ['-c', 'http.postBuffer=524288000', ...extra, 'push', ...args], 300000);
+      if (r.code === 0 || !/RPC failed|hung up|unexpected disconnect|HTTP 5\d\d|error: 5\d\d|Could not resolve|timed out|Connection reset|Repository not found|repository '.*' not found/i.test(r.out)) break;
+    }
+    return r;
+  },
   async pushMain(id) {
-    const p = this.project(id), r = await this.git(p.folder, ['push', '-u', 'origin', p.main_branch], 180000);
+    const p = this.project(id), r = await this.pushRetry(p.folder, ['-u', 'origin', p.main_branch]);
     if (r.code) throw new Error(`Không đẩy được nhánh ${p.main_branch}: ${r.out.trim().slice(0, 600)}`); this.retryRepoErrors(id); this.changed();
   },
 };

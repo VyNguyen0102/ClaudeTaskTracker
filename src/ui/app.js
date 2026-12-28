@@ -78,7 +78,7 @@ function loginModal() {
   let body;
   if (L.status === 'error') body = `<p class="pre">${h(L.message)}</p><div class="end"><button data-act="cancel-login">Đóng</button><button class="primary" data-act="again-login" data-id="${h(L.kind)}">Thử lại</button></div>`;
   else if (L.kind === 'install-gh') body = `<p>${h(L.message || 'Đang bắt đầu')}</p><div class="end"><button data-act="cancel-login">Hủy</button><button class="primary" data-act="hide-login">Để chạy ngầm</button></div>`;
-  else if (L.kind === 'github') body = L.code ? `<p>Nhập mã này vào trang GitHub vừa mở, rồi bấm cho phép:</p><div class="code">${h(L.code)}</div><p class="hint">App tự nhận biết khi bạn làm xong. Git trên máy này cũng sẽ dùng tài khoản này khi kết nối GitHub.</p><div class="end"><button data-act="cancel-login">Hủy</button><button data-act="copy-code" data-id="${h(L.code)}">Sao chép mã</button><button class="primary" data-act="open-login">Mở lại trang GitHub</button></div>` : '<p>Đang lấy mã từ GitHub.</p><div class="end"><button data-act="cancel-login">Hủy</button></div>';
+  else if (L.kind === 'github') body = L.code ? `<p>Nhập mã này vào trang GitHub vừa mở, rồi bấm cho phép:</p><div class="code">${h(L.code)}</div><p class="hint">Trang tiếp theo phải ghi "GitHub CLI". Chỉ dùng mã bạn tự nhìn thấy ở đây. App tự nhận biết khi bạn làm xong. Git trên máy này cũng sẽ dùng tài khoản này khi kết nối GitHub.</p><div class="end"><button data-act="cancel-login">Hủy</button><button data-act="hide-login">Để chạy ngầm</button><button data-act="copy-code" data-id="${h(L.code)}">Sao chép mã</button><button class="primary" data-act="open-login">Mở lại trang GitHub</button></div>` : '<p>Đang lấy mã từ GitHub.</p><div class="end"><button data-act="cancel-login">Hủy</button></div>';
   else body = `<p>Đăng nhập trên trang vừa mở trong trình duyệt. App tự nhận biết khi bạn làm xong.</p><p class="hint">Nếu trang đó đưa cho bạn một mã, dán vào đây:</p><div class="row"><input type="text" class="grow" style="width:auto" data-draft="login" aria-label="Mã đăng nhập" autocomplete="off" spellcheck="false"><button data-act="send-code">Gửi mã</button></div><div class="end"><button data-act="cancel-login">Hủy</button>${L.url ? '<button class="primary" data-act="open-login">Mở lại trang đăng nhập</button>' : ''}</div>`;
   if (!m.open) { m._html = null; m.showModal(); }
   m.className = ''; paint(m, `<h2>${N}</h2>${body}`);
@@ -187,7 +187,7 @@ const acts = {
   async 'copy-code'(b) { await navigator.clipboard.writeText(b.dataset.id); toast('Đã sao chép mã'); },
   async 'send-code'() { const c = S.drafts.login || ''; await call('sendLoginCode', c); delete S.drafts.login; toast('Đã gửi mã, đang kiểm tra'); },
   'cancel-login'() { S.loginOpen = false; delete S.drafts.login; closeModal(); return call('cancelLogin'); },
-  async 'push-main'(b) { b.disabled = true; try { await call('pushMain', S.project); } finally { b.disabled = false; } check(); },
+  async 'push-main'(b) { b.disabled = true; b.textContent = 'Đang đẩy lên'; try { await call('pushMain', S.project); toast('Đã đẩy code lên GitHub'); } finally { $('#main')._html = null; check(); } },
   async 'new-repo'() {
     const v = await call('previewRepo', S.project);
     modal(`<h2>Tạo repo trên GitHub</h2><p>${v.commits ? `App tạo repo mới và đưa lịch sử commit hiện có lên, gồm ${v.count} file.` : `App tạo repo mới, commit và đưa ${v.count} file trong folder lên.`}</p>
@@ -197,7 +197,7 @@ const acts = {
     <details><summary>Xem danh sách file</summary><pre>${h(v.files.join('\n'))}${v.count > v.files.length ? `\nvà ${v.count - v.files.length} file khác` : ''}</pre></details>
     <div class="end"><button data-act="cancel">Hủy</button><button class="primary" data-act="do-repo" ${v.secrets.length || !v.count ? 'disabled' : ''}>Tạo repo</button></div>`);
   },
-  async 'do-repo'(b) { b.disabled = true; b.textContent = 'Đang tạo'; try { await call('createRepo', S.project, { name: $('#r-name').value.trim(), isPrivate: !$('#r-public').checked }); closeModal(); toast('Đã tạo repo'); } finally { b.disabled = false; b.textContent = 'Tạo repo'; } check(); },
+  async 'do-repo'(b) { b.disabled = true; b.textContent = 'Đang tạo'; try { await call('createRepo', S.project, { name: $('#r-name').value.trim(), isPrivate: !$('#r-public').checked }); closeModal(); toast('Đã tạo repo'); } catch (e) { if (/^Đã tạo repo/.test(e.message)) closeModal(); throw e; } finally { b.disabled = false; b.textContent = 'Tạo repo'; check(); } },
   async 'save-settings'() { await call('updateProject', S.project, { allowed: $('#s-cmd').value.split('\n').map((x) => x.trim()).filter(Boolean), regression_command: $('#s-reg').value, main_branch: $('#s-main').value.trim(), model: $('#s-model').value.trim() }); closeModal(); },
   remove() { modal(`<h2>Gỡ project khỏi app?</h2><p>Các thẻ và lịch sử của project sẽ bị xóa khỏi app. Code trong folder và PR trên GitHub không đổi.</p><div class="end"><button data-act="cancel">Hủy</button><button class="danger" data-act="do-remove">Gỡ project</button></div>`); },
   async 'do-remove'() { await call('removeProject', S.project); closeModal(); S.project = null; S.task = null; refresh(); },

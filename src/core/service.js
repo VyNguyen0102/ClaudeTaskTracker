@@ -275,6 +275,7 @@ class Tracker extends EventEmitter {
     try {
       const branch = t.branch || `task/${t.key.toLowerCase()}-${slug(t.title)}`;
       const worktree = t.worktree || path.join(this.dataDir, 'worktrees', String(p.id), t.key);
+      if (!(await this.isRepo(p.folder)) || (await this.git(p.folder, ['remote', 'get-url', 'origin'])).code) throw new Error('Project chưa nối với GitHub. Làm theo thanh nhắc phía trên bảng, app sẽ tự chạy tiếp.');
       const f = await this.git(p.folder, ['fetch', 'origin', p.main_branch], 120000);
       if (f.code) throw new Error(`Không lấy được nhánh ${p.main_branch} từ GitHub: ${f.out.trim()}`);
       if (!fs.existsSync(path.join(worktree, '.git'))) {
@@ -452,7 +453,7 @@ class Tracker extends EventEmitter {
     if (st.stdout.trim()) throw new Error(`Còn thay đổi chưa commit:\n${st.stdout.trim().slice(0, 1500)}`);
     return (await this.git(t.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
   }
-  async push(t) { const r = await this.git(t.worktree, ['push', '--force-with-lease', '-u', 'origin', `HEAD:refs/heads/${t.branch}`], 180000); if (r.code) throw new Error(`Push không thành công: ${r.out.trim().slice(0, 1000)}`); }
+  async push(t) { const r = await this.pushRetry(t.worktree, ['--force-with-lease', '-u', 'origin', `HEAD:refs/heads/${t.branch}`]); if (r.code) throw new Error(`Push không thành công: ${r.out.trim().slice(0, 1000)}`); }
   async refreshPr(t) {
     let pr = null;
     for (let i = 0; i < 6; i++) {
@@ -590,7 +591,7 @@ class Tracker extends EventEmitter {
   label(t) {
     const L = (text, tone) => ({ text, tone });
     if (t.col === 'done') return L('Đã merge', 'ok');
-    if (t.error) return L('Lỗi', 'bad');
+    if (t.error) return /^(Project chưa nối|Không lấy được nhánh)/.test(t.error) ? L('Chờ GitHub', 'ask') : L('Lỗi', 'bad');
     const q = this.db.all("SELECT kind FROM questions WHERE task_id=? AND status='open'", t.id);
     if (q.some((x) => x.kind === 'permission' || x.kind === 'command')) return L('Chờ cấp quyền', 'ask');
     if (q.length) return L('Cần trả lời', 'ask');

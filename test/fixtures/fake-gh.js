@@ -12,7 +12,7 @@ const need = (process.env.FAKE_SCENARIO || '').includes('login'), AUTH = F + '.a
 if (a[0] === '--version' || a[1] === 'setup-git') process.exit(0);
 if (a[0] === 'auth' && a[1] === 'login') { console.error('! First copy your one-time code: AB12-CD34\nOpen this URL to continue in your web browser: https://github.com/login/device'); setTimeout(() => { fs.writeFileSync(AUTH, ''); process.exit(0); }, 1500); return; }
 if (a[0] === 'auth') process.exit(need && !fs.existsSync(AUTH) ? 1 : 0);
-if (a[0] === 'repo') { fs.writeFileSync(F + '.repo', a.join(' ')); const s = opt('--source'); execFileSync('git', ['-C', s, 'remote', 'add', 'origin', bare]); execFileSync('git', ['-C', s, 'push', '-q', '-u', 'origin', 'HEAD']); process.exit(0); }
+if (a[0] === 'repo') { fs.writeFileSync(F + '.repo', a.join(' ')); const s = opt('--source'); execFileSync('git', ['-C', s, 'remote', 'add', 'origin', bare]); process.exit(0); }
 if (a[1] === 'create') {
   st.prs.push({ number: st.prs.length + 1, head: opt('--head'), base: opt('--base'), title: opt('--title'), state: 'OPEN' }); save();
   console.log('https://github.com/t/t/pull/' + st.prs.length);

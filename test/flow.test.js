@@ -104,3 +104,9 @@ flow('Tự tải GitHub CLI: đúng mã thì cài, sai mã thì bỏ', '', async
   fs.writeFileSync(path.join(d, 'sums'), sum); w.tr.startLogin('install-gh'); await w.until(() => w.tr.login.status !== 'running', 'xong'); assert.equal(w.tr.login.status, 'ok', w.tr.login.message); assert(fs.existsSync(bin)); assert(w.tr.env.PATH.endsWith(path.dirname(bin)));
   assert(!fs.readdirSync(path.join(w.dir, 'data')).some((f) => f.startsWith('gh-')));
 });
+flow('Đẩy code bị ngắt giữa chừng thì tự thử lại; lỗi thật thì báo ngay', '', async (w) => {
+  w.tr.retryDelay = 1; const git = w.tr.git.bind(w.tr); let n = 0;
+  w.tr.git = async (c, a, t) => (a.includes('push') && ++n < 3 ? { code: 1, out: 'error: RPC failed; HTTP 401 curl 56\nfatal: the remote end hung up unexpectedly', stdout: '' } : git(c, a, t));
+  assert.equal((await w.tr.pushRetry(w.repo, ['origin', 'main'])).code, 0); assert.equal(n, 3);
+  n = 0; w.tr.git = async () => { n++; return { code: 1, out: 'remote: Permission denied', stdout: '' }; }; assert.equal((await w.tr.pushRetry(w.repo, ['origin', 'main'])).code, 1); assert.equal(n, 1);
+});

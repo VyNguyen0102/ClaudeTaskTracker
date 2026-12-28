@@ -65,7 +65,7 @@ function card(t) {
   return `<div class="card" role="button" tabindex="0" draggable="true" data-act="open" data-id="${t.id}"><span class="k">${h(t.key)}</span><div class="t">${h(t.title)}</div><div class="d">${h(t.description)}</div><div class="chips">${chips.join('')}</div>${ask.map(inline).join('')}${ok ? `<div class="inl row"><button class="primary" data-act="accept" data-id="${t.id}" ${ok.ready && !ok.busy ? '' : 'disabled'}>${ok.busy ? 'Merging' : 'Approve and merge'}</button><button data-act="open" data-id="${t.id}">View evidence</button></div>` : ''}</div>`;
 }
 const chatBtn = () => `<button data-act="chat" class="${S.chatOpen ? 'on' : ''}" ${S.project ? '' : 'disabled'} title="Cmd+J">Chat</button>`;
-const fixBtn = (c, cls = '') => (c.act ? `<button class="${cls}" data-act="${h(c.act)}">${h(c.label)}</button>` : '');
+const fixBtn = (c, cls = '') => { const busy = c.act === 'push-main' && S.pushing; return c.act ? `<button class="${cls}" data-act="${h(c.act)}" ${busy ? 'disabled' : ''}>${busy ? 'Pushing' : h(c.label)}</button>` : ''; };
 function banner(p) {
   const L = S.data.login, q = S.data.questions.filter((x) => x.project_id === p.id).length;
   const mine = S.data.questions.filter((x) => x.project_id === p.id), perm = mine.find(isPerm), sug = mine.filter((x) => x.recommended).length;
@@ -235,7 +235,11 @@ const acts = {
   async 'copy-code'(b) { await navigator.clipboard.writeText(b.dataset.id); toast('Code copied'); },
   async 'send-code'() { const c = S.drafts.login || ''; await call('sendLoginCode', c); delete S.drafts.login; toast('Code sent, checking'); },
   'cancel-login'() { S.loginOpen = false; delete S.drafts.login; closeModal(); return call('cancelLogin'); },
-  async 'push-main'(b) { b.disabled = true; b.textContent = 'Pushing'; try { await call('pushMain', S.project); toast('Code pushed to GitHub'); } finally { $('#main')._html = null; check(); } },
+  async 'push-main'() {
+    const id = S.project; if (S.pushing) return;
+    S.pushing = true; render();
+    try { await call('pushMain', id); S.checks[id] = (S.checks[id] || []).filter((c) => c.act !== 'push-main'); toast('Code pushed to GitHub'); } finally { S.pushing = false; render(); check(id); }
+  },
   async 'new-repo'() {
     const v = await call('previewRepo', S.project);
     modal(`<h2>Create GitHub repo</h2><p>${v.commits ? `The app creates a new repo and uploads the existing commit history, ${v.count} file.` : `The app creates a new repo, commits and uploads ${v.count} file(s) from this folder.`}</p>

@@ -249,7 +249,7 @@ class Tracker extends EventEmitter {
   }
   async exclusive(id, fn) {
     if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
-    this.busy.add(id); try { return await fn(); } finally { this.busy.delete(id); }
+    this.busy.add(id); this.changed(); try { return await fn(); } finally { this.busy.delete(id); this.changed(); }
   }
 
   // ---------- Claude sessions ----------

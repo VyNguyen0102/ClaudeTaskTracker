@@ -61,9 +61,15 @@ function renderSide() {
 const isPerm = (q) => q.kind === 'permission' || q.kind === 'command';
 const optBtns = (q) => [...q.options].sort((a, b) => (b === q.recommended) - (a === q.recommended)).map((o) => `<button class="${o === q.recommended || (isPerm(q) && o === 'Allow') ? 'primary' : ''}" data-act="answer" data-id="${q.id}" data-value="${h(o)}">${h(o)}${o === q.recommended ? ' <span class="sug">Suggested</span>' : ''}</button>`).join('');
 const inline = (q) => `<div class="inl"><p class="pre">${h(q.content.replace(/^[A-Z]+\d*-\d+: /, ''))}</p>${isPerm(q) && q.payload?.command ? `<pre>${h(q.payload.command)}</pre>` : ''}<div class="row">${optBtns(q)}</div></div>`;
+// An original pixel-art crab: X is shell, o is an eye.
+const CRAB_PIXELS = ['X.X.......X.X', 'XXX.......XXX', '.X.........X.', '.X..X...X..X.', '.XXXXXXXXXXX.', '...XoXXXoX...', '...XXXXXXX...', '..X.X...X.X..', '.X..X...X..X.'];
+const CRAB = `<span class="crab" role="img" aria-label="Working"><svg viewBox="0 0 13 9" shape-rendering="crispEdges" aria-hidden="true">${CRAB_PIXELS.flatMap((row, y) => [...row].map((c, x) => (c === '.' ? '' : `<rect x="${x}" y="${y}" width="1" height="1" fill="${c === 'o' ? '#1c211f' : 'currentColor'}"/>`))).join('')}</svg></span>`;
+// The crab shows while someone works on the task: in Doing, without an error, in a project that is not paused.
+const working = (t) => t.col === 'doing' && !['Error', 'Waiting for GitHub'].includes(t.label.text) && !S.data.projects.find((p) => p.id === S.project)?.paused;
 function card(t) {
   const ask = S.data.questions.filter((q) => q.task_id === t.id), ok = S.data.approvals.find((a) => a.id === t.id);
   const chips = [chip(t.label)];
+  if (working(t)) chips.push(CRAB, '<span class="chip run">Working</span>');
   if (t.col === 'todo') chips.push(`<span class="chip">${n(t.acs, 'AC')}, ${n(t.tcs, 'test')}</span>`); else chips.push(`<span class="chip">${t.passed}/${t.tcs} tests passed</span>`);
   if (t.workflow) chips.push('<span class="chip">Workflow</span>');
   if (t.pr) chips.push(`<span class="chip">PR #${t.pr.number}</span>`);

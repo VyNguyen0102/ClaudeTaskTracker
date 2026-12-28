@@ -46,19 +46,27 @@ function renderSide() {
   <div class="sec">Project</div>${d.projects.map((p) => `<button class="nav ${S.view === 'board' && p.id === S.project ? 'on' : ''}" data-act="project" data-id="${p.id}" title="${h(p.folder)}"><span>${h(p.name)}</span>${p.questions ? `<span class="count">${p.questions}</span>` : ''}</button>`).join('')}
   <button class="nav" data-act="add-project"><span>+ Add project</span></button>`);
 }
+// Answers a request right where the user sees it: on the card, in the banner and in the task.
+const isPerm = (q) => q.kind === 'permission' || q.kind === 'command';
+const optBtns = (q) => [...q.options].sort((a, b) => (b === q.recommended) - (a === q.recommended)).map((o) => `<button class="${o === q.recommended || (isPerm(q) && o === 'Allow') ? 'primary' : ''}" data-act="answer" data-id="${q.id}" data-value="${h(o)}">${h(o)}${o === q.recommended ? ' <span class="sug">Suggested</span>' : ''}</button>`).join('');
+const inline = (q) => `<div class="inl"><p class="pre">${h(q.content.replace(/^[A-Z]+\d*-\d+: /, ''))}</p>${isPerm(q) && q.payload?.command ? `<pre>${h(q.payload.command)}</pre>` : ''}<div class="row">${optBtns(q)}</div></div>`;
 function card(t) {
+  const ask = S.data.questions.filter((q) => q.task_id === t.id), ok = S.data.approvals.find((a) => a.id === t.id);
   const chips = [chip(t.label)];
   if (t.col === 'todo') chips.push(`<span class="chip">${n(t.acs, 'AC')}, ${n(t.tcs, 'test')}</span>`); else chips.push(`<span class="chip">${t.passed}/${t.tcs} tests passed</span>`);
   if (t.workflow) chips.push('<span class="chip">Workflow</span>');
   if (t.pr) chips.push(`<span class="chip">PR #${t.pr.number}</span>`);
   if (t.deps.length) chips.push(`<span class="chip">After ${h(t.deps.join(', '))}</span>`);
-  return `<button class="card" draggable="true" data-act="open" data-id="${t.id}"><span class="k">${h(t.key)}</span><div class="t">${h(t.title)}</div><div class="d">${h(t.description)}</div><div class="chips">${chips.join('')}</div></button>`;
+  return `<div class="card" role="button" tabindex="0" draggable="true" data-act="open" data-id="${t.id}"><span class="k">${h(t.key)}</span><div class="t">${h(t.title)}</div><div class="d">${h(t.description)}</div><div class="chips">${chips.join('')}</div>${ask.map(inline).join('')}${ok ? `<div class="inl row"><button class="primary" data-act="accept" data-id="${t.id}" ${ok.ready && !ok.busy ? '' : 'disabled'}>${ok.busy ? 'Merging' : 'Approve and merge'}</button><button data-act="open" data-id="${t.id}">View evidence</button></div>` : ''}</div>`;
 }
 const chatBtn = () => `<button data-act="chat" class="${S.chatOpen ? 'on' : ''}" ${S.project ? '' : 'disabled'} title="Cmd+J">Chat</button>`;
 const fixBtn = (c, cls = '') => (c.act ? `<button class="${cls}" data-act="${h(c.act)}">${h(c.label)}</button>` : '');
 function banner(p) {
   const L = S.data.login, q = S.data.questions.filter((x) => x.project_id === p.id).length;
-  const ask = q ? `<div class="banner"><div class="grow"><b>Claude has ${n(q, 'question')} for you.</b></div><button class="primary" data-act="inbox">Answer</button></div>` : '';
+  const mine = S.data.questions.filter((x) => x.project_id === p.id), perm = mine.find(isPerm), sug = mine.filter((x) => x.recommended).length;
+  const more = (k) => (k > 0 ? `<button data-act="inbox">${k} more</button>` : '');
+  const ask = perm ? `<div class="banner"><div class="grow"><b>${h(perm.content)}</b>${perm.payload?.command ? `<code title="${h(perm.payload.command)}">${h(perm.payload.command)}</code>` : ''}</div>${optBtns(perm)}${more(q - 1)}</div>`
+    : q ? `<div class="banner"><div class="grow"><b>Claude has ${n(q, 'question')} for you.</b></div>${sug ? `<button data-act="suggested" data-id="${p.id}">Accept ${sug === 1 ? 'suggestion' : 'all suggestions'}</button>` : ''}<button class="primary" data-act="inbox">Answer</button></div>` : '';
   if (L && !S.loginOpen && L.status !== 'ok') return `${ask}<div class="banner"><div class="grow">${L.status === 'error' ? h(L.message) : L.kind === 'install-gh' ? `<b>Installing GitHub CLI.</b> ${h(L.message)}` : '<b>Waiting for you to sign in.</b>'}</div><button data-act="show-login">Xem</button></div>`;
   return ask + setup(p);
 }
@@ -94,7 +102,7 @@ function renderBoard() {
   if (!p) return paint($('#main'), `<div class="center"><h2>Add your first project</h2><p>Choose a folder. Claude works inside it, and the app helps you connect it to GitHub.</p><button class="primary" data-act="add-project">Choose folder</button></div>`);
   const reqs = S.data.requirements.map((r) => {
     const n = S.data.questions.filter((q) => q.requirement_id === r.id).length;
-    return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div><div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>` : '<span class="chip run">Interviewing</span></div>'}</div>`;
+    return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div><div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>${S.data.questions.filter((q) => q.requirement_id === r.id && !q.task_id).slice(0, 1).map(inline).join('')}` : '<span class="chip run">Interviewing</span></div>'}</div>`;
   }).join('');
   paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}<button class="primary" data-act="new-req">New request</button></div>
   ${banner(p)}<div class="board" data-scroll="board">${COLS.map(([c, n]) => {
@@ -104,10 +112,10 @@ function renderBoard() {
   }).join('')}</div>`);
 }
 function question(q) {
-  const fixed = q.kind === 'permission' || q.kind === 'command', key = 'q' + q.id;
+  const fixed = isPerm(q), key = 'q' + q.id;
   return `<div class="box"><div class="row"><span class="chip">${h(q.project)}</span>${q.task_key ? `<button class="chip" data-act="open" data-id="${q.task_id}" data-project="${q.project_id}">${h(q.task_key)}</button>` : `<span class="chip">${q.kind === 'permission' ? 'Chat' : 'Interview'}</span>`}</div>
   <p class="pre">${h(q.content)}</p>${q.payload?.details ? `<details class="hint"><summary>Show details</summary><div class="pre">${h(q.payload.details)}</div></details>` : ''}${fixed && q.payload?.command ? `<pre>${h(q.payload.command)}</pre>` : ''}
-  <div class="row">${[...q.options].sort((a, b) => (b === q.recommended) - (a === q.recommended)).map((o) => `<button class="${o === q.recommended ? 'primary' : ''}" data-act="answer" data-id="${q.id}" data-value="${h(o)}">${h(o)}${o === q.recommended ? ' <span class="sug">Suggested</span>' : ''}</button>`).join('')}</div>${q.reason ? `<p class="hint">${h(q.reason)}</p>` : ''}
+  <div class="row">${optBtns(q)}</div>${q.reason ? `<p class="hint">${h(q.reason)}</p>` : ''}
   ${fixed ? '' : `<div class="row" style="margin-top:8px;align-items:flex-end"><textarea class="grow" style="flex-basis:300px" data-draft="${key}" aria-label="Answer" placeholder="Or type your own answer"></textarea><button class="primary" data-act="send" data-id="${q.id}">Send</button></div>`}</div>`;
 }
 function renderInbox() {
@@ -148,7 +156,7 @@ async function renderDrawer() {
   if (d.col === 'finished') acts.push(`<button class="danger" data-act="reject">Send back</button><button class="primary" data-act="accept" data-id="${d.id}" ${ready && !d.busy ? '' : 'disabled'}>${d.busy ? 'Merging' : 'Approve and merge'}</button>`);
   const changed = paint(el, `<div class="dh"><div class="row"><span class="lbl">${h(d.key)}</span>${chip(d.label)}<span class="lbl">Spec v${d.spec_version}</span><span class="grow"></span>${d.pr ? `<button data-act="pr" data-id="${h(d.pr.url)}">Open PR #${d.pr.number}</button>` : ''}${acts.join('')}<button class="plain" data-act="close" aria-label="Close">✕</button></div><h2>${h(d.title)}</h2>
   ${d.error || d.merge_error ? `<div class="box bad pre">${h(d.error || d.merge_error)}</div>` : ''}<div class="tabs">${[['req', 'Overview'], ['ac', 'Criteria and tests'], ['flow', 'Workflow'], ['proof', 'Evidence'], ['log', 'Log']].map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${n}</button>`).join('')}</div></div>
-  <div class="db" data-scroll="d-${d.id}-${S.tab}">${tabBody(d)}</div>`);
+  <div class="db" data-scroll="d-${d.id}-${S.tab}">${S.data.questions.filter((q) => q.task_id === d.id).map(question).join('')}${tabBody(d)}</div>`);
   if (!changed) return;
   for (const i of el.querySelectorAll('img[data-img]')) if (!i.src) api.call('image', +i.dataset.img).then((u) => { S.images[i.dataset.img] = u; i.src = u; }, (e) => { i.parentElement.textContent = e.message; });
   if ($('#flow')) try { const r = await mermaid.render('m' + Date.now(), d.spec.workflow.mermaid); if ($('#flow')) $('#flow').innerHTML = r.svg; } catch (e) { if ($('#flow')) $('#flow').textContent = e.message; }
@@ -238,6 +246,7 @@ const acts = {
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && acts[b.dataset.act]) Promise.resolve(acts[b.dataset.act](b)).catch(() => {}); });
 document.addEventListener('input', (e) => { if (e.target.dataset.draft) S.drafts[e.target.dataset.draft] = e.target.value; });
 document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.card[data-act]')) { e.preventDefault(); return void acts.open(e.target); }
   if (e.key === 'Escape' && !$('#modal').open && S.task) acts.close();
   if (e.key === 'j' && (e.metaKey || e.ctrlKey) && S.project) { e.preventDefault(); return void acts.chat(); }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.closest?.('#chat') && e.target.dataset.draft) { e.preventDefault(); return void acts['chat-send']().catch(() => {}); }

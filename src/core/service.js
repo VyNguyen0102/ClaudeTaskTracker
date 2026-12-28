@@ -619,7 +619,7 @@ class Tracker extends EventEmitter {
     const cmd = a.tool_name === 'Bash' ? String(a.input.command || '') : '';
     const always = cmd && !parseCommand(cmd).error && !/[()*,]/.test(cmd) ? cmd.trim() : null;
     const id = this.ask({ project_id: s.project_id, requirement_id: s.requirement_id, task_id: t ? t.id : null, session_id: s.id, kind: 'permission',
-      content: `${t ? t.key : 'Chat'}: ${a.input && a.input.description ? a.input.description : `Claude wants to use ${a.tool_name}`}`, options: always ? ['Allow', 'Always allow', 'Deny'] : ['Allow', 'Deny'],
+      content: `${t ? t.key : 'Chat'}: ${a.input && a.input.description ? a.input.description : (cmd ? "Claude wants to run a command" : `Claude wants to use ${a.tool_name}`)}`, options: always ? ['Allow', 'Always allow', 'Deny'] : ['Allow', 'Deny'],
       payload: { command: cmd || JSON.stringify(a.input, null, 2).slice(0, 4000), always } });
     return new Promise((resolve) => {
       const end = (ok) => resolve(JSON.stringify(ok ? { behavior: 'allow', updatedInput: a.input } : { behavior: 'deny', message: 'The user did not allow this. Find another way or call ask_user.' }));

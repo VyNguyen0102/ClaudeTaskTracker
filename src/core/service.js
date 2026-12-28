@@ -363,7 +363,7 @@ class Tracker extends EventEmitter {
     try {
       const branch = t.branch || `task/${t.key.toLowerCase()}-${slug(t.title)}`;
       const worktree = t.worktree || path.join(this.dataDir, 'worktrees', String(p.id), t.key);
-      if (!(await this.isRepo(p.folder)) || (await this.git(p.folder, ['remote', 'get-url', 'origin'])).code) throw new Error('This project is not connected to GitHub yet. Follow the banner above the board and the app will continue on its own.');
+      if (!(await this.isRepo(p.folder)) || (await this.git(p.folder, ['remote', 'get-url', 'origin'])).code) throw new Error('This project is not connected to GitHub yet. Follow the banner on the board and the app will continue on its own.');
       const f = await this.git(p.folder, ['fetch', 'origin', p.main_branch], 120000);
       if (f.code) throw new Error(`Could not fetch branch ${p.main_branch} from GitHub: ${f.out.trim()}`);
       if (!fs.existsSync(path.join(worktree, '.git'))) {

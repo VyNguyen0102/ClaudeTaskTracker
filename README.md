@@ -1,37 +1,36 @@
 # ClaudeTaskTracker
 
-Bảng 4 cột (Todo, Doing, Finished, Done) để Claude Code tự làm rõ yêu cầu, chia task, viết code và nộp bằng chứng test. Bạn trả lời câu hỏi và nghiệm thu. Luật chuyển cột nằm trong [docs/SPEC.md](docs/SPEC.md).
+A four-column board (Todo, Doing, Finished, Done) for macOS where Claude Code clarifies your request, splits it into tasks, writes the code and shows test evidence. You answer questions and approve.
 
-## Cần có
+## Requirements
 
-- Claude Code và `git` đã cài trên máy
+- Claude Code and `git` installed
 
-Các bước còn lại làm ngay trong app: đăng nhập Claude, cài GitHub CLI, đăng nhập GitHub, tạo repo.
+Everything else happens in the app: signing in to Claude, installing GitHub CLI, signing in to GitHub and creating a repo.
 
-## Mở app
+## Open the app
 
-Mở `ClaudeTaskTracker.app`. Hoặc chạy từ source, cần Node.js 22.12 trở lên:
+Open `ClaudeTaskTracker.app`, or run from source with Node.js 22.12 or later:
 
 ```bash
 npm install
 npm start
 ```
 
-## Dùng lần đầu
+## How it works
 
-1. Bấm "Thêm project" và chọn folder.
-2. Làm theo thanh nhắc phía trên bảng cho tới khi nó biến mất. Mở "Cài đặt" để xem lại danh sách lệnh được phép.
-3. Bấm "Yêu cầu mới". Câu hỏi của Claude hiện ở mục "Cần trả lời".
-4. Khi task sang Finished, mở thẻ, xem tab "Bằng chứng" rồi bấm "Done, merge PR" hoặc "Không đạt".
+1. **Add project** and choose a folder. Follow the banner until it disappears.
+2. **New request**: describe what you want.
+3. **Needs you** collects everything that waits for you. Each question has a suggested answer, and **Accept all suggestions** takes them all at once.
+4. Tasks build themselves. Finished tasks also appear in **Needs you**, with test results and screenshots. Click **Approve and merge**, or **Send back** from the task.
+5. **Chat** (Cmd+J) talks to Claude in the project folder, for anything without a button.
 
-Nên thử với một repo nhỏ trước. Sau khi merge, folder gốc của bạn không tự đổi, hãy chạy `git pull` khi cần.
+Merging does not change your own folder. Run `git pull` when you want the changes there, or ask in Chat.
 
-## Phát triển
+## Safety
 
-```bash
-npm test          # luật chuyển cột và toàn luồng, dùng Claude và GitHub giả
-npm run test:ui   # bấm qua giao diện và chụp hình
-npm run pack      # đóng gói vào dist/
-```
+Claude edits files and runs only allowed commands on its own. Anything else asks first. Allowed commands such as `npm test` still run code Claude wrote, with your account's access, so review the list in **Settings**.
 
-Dữ liệu, log và hình nằm trong `~/Library/Application Support/ClaudeTaskTracker/`.
+## Development
+
+See [CLAUDE.md](CLAUDE.md) for commands and conventions, and [docs/SPEC.md](docs/SPEC.md) for the full behaviour. Data, logs and screenshots are stored in `~/Library/Application Support/ClaudeTaskTracker/`.

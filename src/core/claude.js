@@ -3,23 +3,26 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { killTree } = require('./exec');
-const { SYSTEM } = require('./prompts');
+const { SYSTEM, SYSTEM_CHAT } = require('./prompts');
 const { TOOLS } = require('./mcp');
 
 function buildArgs({ session, configFile, model, allowed, addDir }) {
   const tools = TOOLS.filter((t) => t.kinds.includes(session.kind)).map((t) => `mcp__tracker__${t.name}`);
   const a = ['-p', '--output-format', 'stream-json', '--verbose',
-    '--mcp-config', configFile, '--strict-mcp-config', '--append-system-prompt', SYSTEM, '--max-turns', '250'];
+    '--mcp-config', configFile, '--strict-mcp-config', '--append-system-prompt', session.kind === 'chat' ? SYSTEM_CHAT : SYSTEM, '--max-turns', '250'];
   if (session.started) a.push('--resume', session.claude_id); else a.push('--session-id', session.claude_id);
   if (model) a.push('--model', model);
-  if (session.kind === 'execute') {
+  if (session.kind === 'chat') {
+    const bash = ['git status', 'git diff', 'git log', 'git show', ...allowed].flatMap((c) => [`Bash(${c})`, `Bash(${c} *)`]);
+    a.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__tracker__approve', '--allowedTools', ...tools, 'Read', 'Grep', 'Glob', ...bash, '--disallowedTools', 'AskUserQuestion');
+  } else if (session.kind === 'execute') {
     const bash = ['git status', 'git diff', 'git log', 'git show', 'git add', 'git commit', 'git fetch origin', 'git merge', ...allowed]
       .flatMap((c) => [`Bash(${c})`, `Bash(${c} *)`]);
     a.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__tracker__approve', '--add-dir', addDir,
       '--allowedTools', ...tools, 'Read', 'Grep', 'Glob', ...bash,
       '--disallowedTools', 'Bash(git push)', 'Bash(git push *)', 'Bash(gh *)', 'AskUserQuestion');
   } else {
-    // Phỏng vấn và rà soát chỉ được đọc.
+    // Interviews and reviews are read-only.
     a.push('--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--allowedTools', ...tools, 'Read', 'Grep', 'Glob');
   }
   return a;
@@ -37,7 +40,7 @@ function launch({ bin, session, prompt, cwd, env, port, dir, model, allowed, add
   });
   const log = fs.createWriteStream(path.join(dir, `${session.id}.jsonl`), { flags: 'a', mode: 0o600 });
   let buf = '', err = '', result = null, ended = false, sid = null, moved = false;
-  // Chỉ coi là đã bắt đầu khi Claude thật sự làm việc; lỗi đăng nhập xảy ra trước đó phải gửi lại nguyên yêu cầu.
+  // A session counts as started only once Claude does real work; a sign-in failure before that must resend the full request.
   const progress = () => { if (!moved) { moved = true; onStarted(sid); } };
   child.stdin.on('error', () => {});
   child.stdin.end(prompt);
@@ -49,9 +52,9 @@ function launch({ bin, session, prompt, cwd, env, port, dir, model, allowed, add
     if (m.type === 'system' && m.subtype === 'init') sid = m.session_id;
     if (m.type === 'result') { result = m; if (!m.is_error) progress(); }
     if (m.type === 'assistant' && m.message) for (const c of m.message.content || []) {
-      if (c.type === 'text' && c.text.trim()) onLine(c.text.trim().slice(0, 600));
+      if (c.type === 'text' && c.text.trim()) onLine(c.text.trim(), 'text');
       if (c.type === 'tool_use') progress();
-      if (c.type === 'tool_use') onLine(`▸ ${c.name.replace('mcp__tracker__', '')} ${String((c.input && (c.input.command || c.input.file_path || c.input.pattern)) || '').slice(0, 200)}`);
+      if (c.type === 'tool_use') onLine(`▸ ${c.name.replace('mcp__tracker__', '')} ${String((c.input && (c.input.command || c.input.file_path || c.input.pattern)) || '').slice(0, 200)}`, 'tool');
     }
   };
   child.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); } });
@@ -61,9 +64,9 @@ function launch({ bin, session, prompt, cwd, env, port, dir, model, allowed, add
     line(buf); log.end();
     try { fs.rmSync(configFile, { force: true }); } catch {}
     let error = null;
-    if (spawnErr) error = spawnErr.code === 'ENOENT' ? 'Không tìm thấy lệnh claude. Hãy cài Claude Code rồi thử lại.' : spawnErr.message;
+    if (spawnErr) error = spawnErr.code === 'ENOENT' ? 'Claude Code was not found. Install it and try again.' : spawnErr.message;
     else if (result && (result.is_error || (result.subtype && result.subtype !== 'success'))) error = String(result.result || result.subtype);
-    else if (code !== 0) error = err.trim() || `Claude dừng với mã ${code}`;
+    else if (code !== 0) error = err.trim() || `Claude stopped with code ${code}`;
     onExit(error && error.slice(0, 1000), moved);
   };
   child.on('error', (e) => finish(null, e));

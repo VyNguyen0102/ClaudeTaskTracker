@@ -14,14 +14,14 @@ const P = require('./prompts');
 const now = () => new Date().toISOString();
 const ACTIVE = "('queued','running','waiting')";
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|[\x00-\x08\x0b-\x1f]/g, '');
-const slug = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32).replace(/-$/, '') || 'task';
+const slug = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0111/gi, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32).replace(/-$/, '') || 'task';
 const isImage = (b) => b.length > 100 && ((b[0] === 0x89 && b[1] === 0x50) || (b[0] === 0xff && b[1] === 0xd8));
 
 class Tracker extends EventEmitter {
   constructor({ dataDir, env = process.env, renderTerminal, validateMermaid = async () => null, claudeBin = 'claude', ghBin = 'gh', testTimeout = 600000, ghRelease = 'https://api.github.com/repos/cli/cli/releases/latest' }) {
     super();
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    env = { ...env, PATH: `${env.PATH || '/usr/bin:/bin'}:${path.join(dataDir, 'bin')}` }; // nơi app đặt gh tự tải
+    env = { ...env, PATH: `${env.PATH || '/usr/bin:/bin'}:${path.join(dataDir, 'bin')}` }; // where the app puts the gh it downloads
     Object.assign(this, { ghRelease, dataDir, env, renderTerminal, validateMermaid, claudeBin, ghBin, testTimeout });
     this.db = openDb(path.join(dataDir, 'tracker.db'));
     this.procs = new Map(); this.logs = new Map(); this.waits = new Map(); this.busy = new Set(); this.closed = false;
@@ -31,17 +31,18 @@ class Tracker extends EventEmitter {
       findSession: (t) => this.db.get("SELECT * FROM sessions WHERE token=? AND status='running'", t),
       call: (s, n, a, sig) => this.callTool(s, n, a, sig),
     });
-    // App vừa mở lại: yêu cầu cấp quyền cũ đã mất người chờ, phiên đang chạy thì nối lại.
+    // The app just reopened: old permission requests lost their caller; resume sessions that were running.
     this.db.run("UPDATE questions SET status='cancelled' WHERE status='open' AND kind='permission'");
+    this.db.run("UPDATE sessions SET status='idle' WHERE kind='chat' AND status='running'");
     for (const s of this.db.all("SELECT * FROM sessions WHERE status='running'"))
-      this.db.update('sessions', s.id, { status: 'queued', prompt: s.started ? 'App vừa được mở lại. Kiểm tra trạng thái bằng get_context rồi làm tiếp.' : s.prompt });
+      this.db.update('sessions', s.id, { status: 'queued', prompt: s.started ? 'The app was just reopened. Check the state with get_context and continue.' : s.prompt });
     this.pump();
   }
   stop() { this.closed = true; for (const p of this.procs.values()) p.kill(); if (this.loginChild) killTree(this.loginChild); killAll(); if (this.mcp) this.mcp.close(); }
   changed() { this.emit('changed'); }
   log(taskId, actor, text) { this.db.insert('events', { task_id: taskId, actor, text, created_at: now() }); }
-  task(id) { const t = this.db.get('SELECT * FROM tasks WHERE id=?', id); if (!t) throw new Error('Không tìm thấy task'); return t; }
-  project(id) { const p = this.db.get('SELECT * FROM projects WHERE id=?', id); if (!p) throw new Error('Không tìm thấy project'); return { ...p, allowed: JSON.parse(p.allowed_commands) }; }
+  task(id) { const t = this.db.get('SELECT * FROM tasks WHERE id=?', id); if (!t) throw new Error('Task not found'); return t; }
+  project(id) { const p = this.db.get('SELECT * FROM projects WHERE id=?', id); if (!p) throw new Error('Project not found'); return { ...p, allowed: JSON.parse(p.allowed_commands) }; }
   spec(t) { return JSON.parse(this.db.get('SELECT spec FROM task_specs WHERE task_id=? AND version=?', t.id, t.spec_version).spec); }
   setTask(id, row) { this.db.update('tasks', id, { ...row, updated_at: now() }); }
   deps(t) { return this.db.all('SELECT t.key,t.col FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=?', t.id); }
@@ -50,8 +51,8 @@ class Tracker extends EventEmitter {
   // ---------- Project ----------
   async addProject(folder) {
     folder = fs.realpathSync(folder);
-    if (!fs.statSync(folder).isDirectory()) throw new Error('Hãy chọn một folder');
-    if (this.db.get('SELECT 1 FROM projects WHERE folder=?', folder)) throw new Error('Folder này đã có trong app');
+    if (!fs.statSync(folder).isDirectory()) throw new Error('Choose a folder');
+    if (this.db.get('SELECT 1 FROM projects WHERE folder=?', folder)) throw new Error('This folder is already in the app');
     const name = path.basename(folder);
     const base = (slug(name).replace(/[^a-z]/g, '').slice(0, 3) || 'prj').toUpperCase();
     let prefix = base, n = 2;
@@ -69,24 +70,24 @@ class Tracker extends EventEmitter {
   }
   updateProject(id, { main_branch, allowed, regression_command, model, paused }) {
     const row = {};
-    if (main_branch !== undefined) { if (!/^[\w][\w./-]*$/.test(main_branch)) throw new Error('Tên nhánh không hợp lệ'); row.main_branch = main_branch; }
+    if (main_branch !== undefined) { if (!/^[\w][\w./-]*$/.test(main_branch)) throw new Error('Invalid branch name'); row.main_branch = main_branch; }
     if (allowed !== undefined) {
       for (const a of allowed) { const c = parseCommand(a); if (c.error) throw new Error(`"${a}": ${c.error}`); }
       row.allowed_commands = JSON.stringify([...new Set(allowed)]);
     }
     if (regression_command !== undefined) { if (regression_command.trim()) { const c = parseCommand(regression_command); if (c.error) throw new Error(c.error); } row.regression_command = regression_command.trim(); }
-    if (model !== undefined) { if (model && !/^[\w][\w.[\]-]*$/.test(model)) throw new Error('Tên model không hợp lệ'); row.model = model; }
+    if (model !== undefined) { if (model && !/^[\w][\w.[\]-]*$/.test(model)) throw new Error('Invalid model name'); row.model = model; }
     if (paused !== undefined) row.paused = paused ? 1 : 0;
     if (Object.keys(row).length) this.db.update('projects', id, row);
     this.changed(); this.pump();
   }
   removeProject(id) {
-    if (this.db.get(`SELECT 1 FROM sessions WHERE project_id=? AND status='running'`, id)) throw new Error('Hãy tạm dừng và đợi phiên đang chạy kết thúc trước khi gỡ project');
+    if (this.db.get(`SELECT 1 FROM sessions WHERE project_id=? AND status='running'`, id)) throw new Error('Pause the project and wait for the running session to end before removing it');
     this.db.run('DELETE FROM projects WHERE id=?', id); this.changed();
   }
-  // ---------- Người dùng ----------
+  // ---------- User actions ----------
   addRequirement(projectId, content) {
-    if (!content || !content.trim()) throw new Error('Hãy nhập yêu cầu');
+    if (!content || !content.trim()) throw new Error('Enter a request');
     const p = this.project(projectId);
     const id = this.db.insert('requirements', { project_id: projectId, content: content.trim(), created_at: now() });
     this.newSession('interview', { project_id: projectId, requirement_id: id }, P.interview(content.trim(), p.allowed));
@@ -94,44 +95,94 @@ class Tracker extends EventEmitter {
   }
   answer(id, text) {
     const q = this.db.get("SELECT * FROM questions WHERE id=? AND status='open'", id);
-    if (!q) throw new Error('Câu hỏi này đã được xử lý');
+    if (!q) throw new Error('This question was already handled');
     text = String(text || '').trim();
-    if (!text) throw new Error('Hãy nhập câu trả lời');
+    if (!text) throw new Error('Enter an answer');
     const pay = q.payload ? JSON.parse(q.payload) : {};
     this.db.update('questions', id, { status: 'answered', answer: text, delivered: ['permission', 'command', 'override'].includes(q.kind) ? 1 : 0 });
-    if (q.task_id) this.log(q.task_id, 'Bạn', `Trả lời: ${text}`);
+    if (q.task_id) this.log(q.task_id, 'You', `Answer: ${text}`);
     if (q.kind === 'permission') {
       const w = this.waits.get(id); this.waits.delete(id);
-      if (text === 'Luôn cho phép' && pay.always) this.allow(q.project_id, pay.always);
-      if (w) w(text === 'Cho phép' || text === 'Luôn cho phép');
+      if (text === 'Always allow' && pay.always) this.allow(q.project_id, pay.always);
+      if (w) w(text === 'Allow' || text === 'Always allow');
     } else if (q.kind === 'command') {
-      if (text === 'Cho phép') {
+      if (text === 'Allow') {
         this.allow(q.project_id, pay.command);
         for (const o of this.db.all("SELECT * FROM questions WHERE project_id=? AND kind='command' AND status='open'", q.project_id))
-          if (isAllowed(JSON.parse(o.payload).command, this.project(q.project_id).allowed)) this.db.update('questions', o.id, { status: 'answered', answer: 'Cho phép', delivered: 1 });
-      } else this.setTask(q.task_id, { need_refine: `Người dùng không cho phép lệnh "${pay.command}". ${text === 'Từ chối' ? '' : text}` });
+          if (isAllowed(JSON.parse(o.payload).command, this.project(q.project_id).allowed)) this.db.update('questions', o.id, { status: 'answered', answer: 'Allow', delivered: 1 });
+      } else this.setTask(q.task_id, { need_refine: `The user did not allow the command "${pay.command}". ${text === 'Deny' ? '' : text}` });
     } else if (q.kind === 'override') {
       const t = this.task(q.task_id);
-      if (text === 'Chấp nhận và làm tiếp') this.setTask(t.id, { review_version: t.spec_version, need_refine: null });
-      else this.setTask(t.id, { need_refine: `${pay.reason}\nChỉ dẫn của người dùng: ${text}`, review_rounds: 0 });
+      if (text === 'Accept and continue') this.setTask(t.id, { review_version: t.spec_version, need_refine: null });
+      else this.setTask(t.id, { need_refine: `${pay.reason}\nUser guidance: ${text}`, review_rounds: 0 });
     }
     this.changed(); this.pump();
   }
+  answerSuggested(projectId) {
+    for (const q of this.db.all("SELECT id,recommended FROM questions WHERE project_id=? AND status='open' AND kind IN('question','override') AND recommended IS NOT NULL ORDER BY id", projectId)) this.answer(q.id, q.recommended);
+  }
+  changeTask(id, text) {
+    const t = this.task(id); text = String(text || '').trim();
+    if (!text) throw new Error('Describe the change');
+    if (t.col === 'done') throw new Error('This task is Done. Create a new request instead.');
+    if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
+    if (t.col === 'finished') return this.reject(id, 'change', text);
+    if (t.col === 'doing') {
+      for (const s of this.db.all(`SELECT id FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, id)) { this.db.update('sessions', s.id, { status: 'error' }); const p = this.procs.get(s.id); if (p) p.kill(); }
+      this.cancelPermissions(id); this.setTask(id, { error: null }); this.toTodo(t, text, 'You');
+    } else {
+      this.setTask(id, { need_refine: [t.need_refine, `The user asked for this change:\n${text}`].filter(Boolean).join('\n\n'), review_rounds: 0, error: null });
+      // The change replaces open questions about the old spec.
+      this.db.run("UPDATE questions SET status='cancelled' WHERE task_id=? AND status='open'", id);
+      for (const s of this.db.all("SELECT id FROM sessions WHERE task_id=? AND status='waiting'", id)) this.db.update('sessions', s.id, { status: 'done' });
+      this.log(id, 'You', `Asked for a change: ${text}`);
+    }
+    this.changed(); this.pump();
+  }
+
+  // ---------- Chat ----------
+  chat(projectId) {
+    const s = this.db.get("SELECT * FROM sessions WHERE project_id=? AND kind='chat' AND status<>'done' ORDER BY id DESC LIMIT 1", projectId);
+    return { running: !!(s && this.procs.has(s.id)), messages: this.db.all('SELECT * FROM (SELECT id,role,text,created_at FROM chat_messages WHERE project_id=? ORDER BY id DESC LIMIT 300) ORDER BY id', projectId) };
+  }
+  say(projectId, role, text, delivered = 1) { this.db.insert('chat_messages', { project_id: projectId, role, text, delivered, created_at: now() }); this.changed(); }
+  sendChat(projectId, text) {
+    text = String(text || '').trim(); if (!text) throw new Error('Type a message');
+    this.project(projectId); this.say(projectId, 'user', text, 0); this.runChat(projectId);
+  }
+  runChat(projectId) {
+    let s = this.db.get("SELECT * FROM sessions WHERE project_id=? AND kind='chat' AND status<>'done' ORDER BY id DESC LIMIT 1", projectId);
+    if (s && this.procs.has(s.id)) return; // sent when the current reply ends
+    const msgs = this.db.all("SELECT * FROM chat_messages WHERE project_id=? AND role='user' AND delivered=0 ORDER BY id", projectId);
+    if (!msgs.length) return;
+    if (!s) s = this.db.get('SELECT * FROM sessions WHERE id=?', this.newSession('chat', { project_id: projectId }, ''));
+    for (const m of msgs) this.db.update('chat_messages', m.id, { delivered: 1 });
+    this.launch({ ...s, prompt: msgs.map((m) => m.text).join('\n\n') }, this.project(projectId));
+  }
+  stopChat(projectId) { const s = this.db.get("SELECT id FROM sessions WHERE project_id=? AND kind='chat' AND status='running'", projectId); const p = s && this.procs.get(s.id); if (p) { this.db.update('sessions', s.id, { status: 'idle' }); p.kill(); this.say(projectId, 'info', 'Stopped'); } }
+  clearChat(projectId) { this.stopChat(projectId); this.db.run("UPDATE sessions SET status='done' WHERE project_id=? AND kind='chat'", projectId); this.db.run('DELETE FROM chat_messages WHERE project_id=?', projectId); this.changed(); }
+  byKey(s, key) { const t = this.db.get('SELECT * FROM tasks WHERE project_id=? AND key=?', s.project_id, String(key).trim().toUpperCase()); if (!t) throw new Error(`No task ${key} in this project`); return t; }
+  tool_get_board(s) { const b = this.snapshot(s.project_id); return { requests: b.requirements.map((q) => ({ content: q.content, status: q.status, error: q.error })), openQuestions: b.questions.filter((q) => q.project_id === s.project_id).map((q) => ({ task: q.task_key, question: q.content })), tasks: b.tasks.map((t) => ({ key: t.key, title: t.title, column: t.col, status: t.label.text, missing: t.missing, pr: t.pr && t.pr.url })) }; }
+  tool_new_request(s, a) { this.addRequirement(s.project_id, a.content); return 'Added. The interview started; questions will appear in the app under "Needs you".'; }
+  tool_change_task(s, a) { this.changeTask(this.byKey(s, a.key).id, a.instruction); return 'The task is being revised.'; }
+  tool_hold_task(s, a) { const t = this.byKey(s, a.key); if (t.col !== 'todo') throw new Error('Only Todo tasks can be held'); this.hold(t.id, a.hold); return a.hold ? 'On hold.' : 'Released.'; }
+  tool_retry_task(s, a) { const t = this.byKey(s, a.key); if (!t.error) throw new Error('This task has no error'); this.retry({ taskId: t.id }); return 'Retrying.'; }
+
   allow(projectId, cmd) {
     const p = this.project(projectId);
     if (!isAllowed(cmd, p.allowed)) this.db.update('projects', projectId, { allowed_commands: JSON.stringify([...p.allowed, cmd]) });
   }
-  hold(id, on) { this.setTask(id, { on_hold: on ? 1 : 0 }); this.log(id, 'Bạn', on ? 'Tạm giữ' : 'Bỏ tạm giữ'); this.changed(); this.pump(); }
+  hold(id, on) { this.setTask(id, { on_hold: on ? 1 : 0 }); this.log(id, 'You', on ? 'Hold' : 'Release hold'); this.changed(); this.pump(); }
   stopTask(id) {
-    this.setTask(id, { error: 'Bạn đã dừng task này' });
+    this.setTask(id, { error: 'You stopped this task' });
     for (const s of this.db.all(`SELECT * FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, id)) {
-      this.db.update('sessions', s.id, { status: 'error', prompt: s.started ? 'Người dùng đã dừng rồi cho chạy lại. Kiểm tra trạng thái bằng get_context rồi làm tiếp.' : s.prompt });
+      this.db.update('sessions', s.id, { status: 'error', prompt: s.started ? 'The user stopped and then restarted this. Check the state with get_context and continue.' : s.prompt });
       const p = this.procs.get(s.id); if (p) p.kill();
     }
-    this.cancelPermissions(id); this.log(id, 'Bạn', 'Dừng'); this.changed();
+    this.cancelPermissions(id); this.log(id, 'You', 'Stop'); this.changed();
   }
-  cancelPermissions(taskId) {
-    for (const q of this.db.all("SELECT id FROM questions WHERE task_id=? AND kind='permission' AND status='open'", taskId)) {
+  cancelPermissions(id, col = 'task_id') {
+    for (const q of this.db.all(`SELECT id FROM questions WHERE ${col}=? AND kind='permission' AND status='open'`, id)) {
       this.db.update('questions', q.id, { status: 'cancelled' });
       const w = this.waits.get(q.id); this.waits.delete(q.id); if (w) w(false);
     }
@@ -139,10 +190,10 @@ class Tracker extends EventEmitter {
   retry({ taskId, requirementId }) {
     const s = taskId ? this.db.get('SELECT * FROM sessions WHERE task_id=? ORDER BY id DESC LIMIT 1', taskId)
       : this.db.get("SELECT * FROM sessions WHERE requirement_id=? AND kind='interview' ORDER BY id DESC LIMIT 1", requirementId);
-    if (s && this.procs.has(s.id)) throw new Error('Phiên cũ đang dừng, thử lại sau vài giây');
-    if (taskId) { this.setTask(taskId, { error: null, fail_count: 0 }); this.log(taskId, 'Bạn', 'Chạy lại'); }
+    if (s && this.procs.has(s.id)) throw new Error('The previous session is still stopping, try again in a few seconds');
+    if (taskId) { this.setTask(taskId, { error: null, fail_count: 0 }); this.log(taskId, 'You', 'Retry'); }
     else this.db.update('requirements', requirementId, { status: 'interviewing', error: null });
-    // Phỏng vấn hỏng trước khi hỏi được câu nào: mở phiên mới với nguyên yêu cầu.
+    // The interview failed before asking anything: open a new session with the full request.
     if (s && s.status === 'error' && requirementId && !this.db.get('SELECT 1 FROM questions WHERE session_id=?', s.id)) {
       const q = this.db.get('SELECT * FROM requirements WHERE id=?', requirementId);
       this.db.update('sessions', s.id, { status: 'done' });
@@ -154,7 +205,7 @@ class Tracker extends EventEmitter {
   async accept(id) {
     return this.exclusive(id, async () => {
       let t = this.task(id); const p = this.project(t.project_id);
-      if (t.col !== 'finished') throw new Error('Task chưa ở cột Finished');
+      if (t.col !== 'finished') throw new Error('The task is not in Finished');
       await this.refreshPr(t); t = this.task(id);
       const pr = JSON.parse(t.pr || 'null');
       if (!(pr && pr.state === 'MERGED' && pr.headRefOid === t.head_sha)) {
@@ -164,14 +215,14 @@ class Tracker extends EventEmitter {
         await this.refreshPr(t);
         const after = JSON.parse(this.task(id).pr || 'null');
         if (!after || after.state !== 'MERGED') {
-          const why = r.out.trim().slice(0, 600) || 'GitHub chưa báo đã merge';
-          this.setTask(id, { merge_error: why }); this.log(id, 'App', `Merge lỗi: ${why}`); this.changed();
-          throw new Error(`Merge không thành công: ${why}`);
+          const why = r.out.trim().slice(0, 600) || 'GitHub has not reported the merge yet';
+          this.setTask(id, { merge_error: why }); this.log(id, 'App', `Merge failed: ${why}`); this.changed();
+          throw new Error(`Merge did not go through: ${why}`);
         }
       }
-      this.setTask(id, { col: 'done', merge_error: null }); this.log(id, 'Bạn', 'Nghiệm thu đạt, PR đã merge');
+      this.setTask(id, { col: 'done', merge_error: null }); this.log(id, 'You', 'Accepted, PR merged');
       this.changed(); this.pump();
-      // Dọn dẹp: lỗi ở đây không ảnh hưởng kết quả merge.
+      // Clean-up: errors here do not affect the merge.
       await this.git(p.folder, ['worktree', 'remove', '--force', t.worktree]);
       await this.git(p.folder, ['branch', '-D', t.branch]);
       await this.git(p.folder, ['push', 'origin', '--delete', t.branch], 60000);
@@ -179,23 +230,23 @@ class Tracker extends EventEmitter {
   }
   reject(id, kind, reason) {
     const t = this.task(id);
-    if (t.col !== 'finished') throw new Error('Task chưa ở cột Finished');
-    if (this.busy.has(id)) throw new Error('Task đang được xử lý');
-    reason = String(reason || '').trim(); if (!reason) throw new Error('Hãy ghi lý do');
-    if (kind === 'change') this.toTodo(t, reason, 'Bạn');
+    if (t.col !== 'finished') throw new Error('The task is not in Finished');
+    if (this.busy.has(id)) throw new Error('The task is being processed');
+    reason = String(reason || '').trim(); if (!reason) throw new Error('Enter a reason');
+    if (kind === 'change') this.toTodo(t, reason, 'You');
     else {
       this.setTask(id, { col: 'doing', fail_count: 0, merge_error: null });
-      this.log(id, 'Bạn', `Nghiệm thu không đạt: ${reason}`);
-      this.resumeExecute(t, `Người dùng nghiệm thu không đạt, vì làm sai yêu cầu:\n${reason}\n\nSửa code và test liên quan, commit, open_pr, run_test_cases rồi request_finish.`);
+      this.log(id, 'You', `Not accepted: ${reason}`);
+      this.resumeExecute(t, `The user did not accept the work because it does not meet the requirement:\n${reason}\n\nFix the code and related tests, commit, open_pr, run_test_cases, then request_finish.`);
     }
     this.changed(); this.pump();
   }
   async exclusive(id, fn) {
-    if (this.busy.has(id)) throw new Error('Task đang được xử lý, thử lại sau');
+    if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
     this.busy.add(id); try { return await fn(); } finally { this.busy.delete(id); }
   }
 
-  // ---------- Phiên Claude ----------
+  // ---------- Claude sessions ----------
   newSession(kind, ids, prompt) {
     const t = ids.task_id && this.task(ids.task_id);
     return this.db.insert('sessions', { kind, claude_id: crypto.randomUUID(), token: newToken(), project_id: ids.project_id, requirement_id: ids.requirement_id ?? null,
@@ -208,7 +259,7 @@ class Tracker extends EventEmitter {
   }
   toTodo(t, reason, actor) {
     this.setTask(t.id, { col: 'todo', need_refine: reason, review_rounds: 0, review_version: 0, summary: null, merge_error: null, fail_count: 0 });
-    this.log(t.id, actor, `Về Todo: ${reason}`);
+    this.log(t.id, actor, `Back to Todo: ${reason}`);
   }
   async pump() {
     if (this.closed) return;
@@ -257,14 +308,15 @@ class Tracker extends EventEmitter {
     for (const c of new Set(this.spec(t).testCases.filter((x) => !x.manualReason && !parseCommand(x.command).error).map((x) => x.command.trim())))
       if (!isAllowed(c, p.allowed)) {
         asked = true;
-        this.ask({ project_id: p.id, requirement_id: t.requirement_id, task_id: t.id, kind: 'command', content: `Cho phép app chạy lệnh test này trong project ${p.name}?`, options: ['Cho phép', 'Từ chối'], payload: { command: c } });
+        this.ask({ project_id: p.id, requirement_id: t.requirement_id, task_id: t.id, kind: 'command', content: `Allow the app to run this test command in project ${p.name}?`, options: ['Allow', 'Deny'], payload: { command: c } });
       }
     return asked;
   }
-  ask({ options = [], payload, ...q }) {
-    const id = this.db.insert('questions', { ...q, options: JSON.stringify(options.slice(0, 4)), payload: payload ? JSON.stringify(payload) : null, created_at: now() });
-    if (q.task_id) this.log(q.task_id, 'Claude', `Hỏi: ${q.content}`);
-    this.emit('notify', { title: 'Claude cần bạn trả lời', body: q.content }); this.changed(); return id;
+  ask({ options = [], recommended, reason, payload, ...q }) {
+    options = options.slice(0, 4); if (!options.includes(recommended)) recommended = null;
+    const id = this.db.insert('questions', { ...q, options: JSON.stringify(options), recommended: recommended ?? null, reason: recommended && reason ? String(reason) : null, payload: payload ? JSON.stringify(payload) : null, created_at: now() });
+    if (q.task_id) this.log(q.task_id, 'Claude', `Asked: ${q.content}`);
+    this.emit('notify', { title: 'Claude needs your answer', body: q.content }); this.changed(); return id;
   }
   takeAnswers(where, id) {
     const qs = this.db.all(`SELECT * FROM questions WHERE ${where} AND status='answered' AND delivered=0 ORDER BY id`, id);
@@ -275,33 +327,33 @@ class Tracker extends EventEmitter {
     try {
       const branch = t.branch || `task/${t.key.toLowerCase()}-${slug(t.title)}`;
       const worktree = t.worktree || path.join(this.dataDir, 'worktrees', String(p.id), t.key);
-      if (!(await this.isRepo(p.folder)) || (await this.git(p.folder, ['remote', 'get-url', 'origin'])).code) throw new Error('Project chưa nối với GitHub. Làm theo thanh nhắc phía trên bảng, app sẽ tự chạy tiếp.');
+      if (!(await this.isRepo(p.folder)) || (await this.git(p.folder, ['remote', 'get-url', 'origin'])).code) throw new Error('This project is not connected to GitHub yet. Follow the banner above the board and the app will continue on its own.');
       const f = await this.git(p.folder, ['fetch', 'origin', p.main_branch], 120000);
-      if (f.code) throw new Error(`Không lấy được nhánh ${p.main_branch} từ GitHub: ${f.out.trim()}`);
+      if (f.code) throw new Error(`Could not fetch branch ${p.main_branch} from GitHub: ${f.out.trim()}`);
       if (!fs.existsSync(path.join(worktree, '.git'))) {
         fs.mkdirSync(path.dirname(worktree), { recursive: true });
         await this.git(p.folder, ['worktree', 'prune']);
         const exists = (await this.git(p.folder, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).code === 0;
         const w = await this.git(p.folder, exists ? ['worktree', 'add', worktree, branch] : ['worktree', 'add', '--no-track', '-b', branch, worktree, `origin/${p.main_branch}`]);
-        if (w.code) throw new Error(`Không tạo được thư mục làm việc: ${w.out.trim()}`);
+        if (w.code) throw new Error(`Could not create the working folder: ${w.out.trim()}`);
       }
-      // Trong lúc chờ git, người dùng có thể đã tạm giữ hoặc dừng task.
+      // While git was running, the user may have held or stopped the task.
       const cur = this.task(t.id);
       if (cur.on_hold || cur.error || cur.col !== 'todo' || cur.spec_version !== t.spec_version) return;
       fs.mkdirSync(this.inbox(t), { recursive: true });
       this.db.run('UPDATE task_specs SET locked_at=? WHERE task_id=? AND version=?', now(), t.id, t.spec_version);
       this.setTask(t.id, { col: 'doing', branch, worktree, fail_count: 0 });
-      this.log(t.id, 'App', `Cổng 1 đạt, khóa đặc tả v${t.spec_version} và bắt đầu`);
+      this.log(t.id, 'App', `Gate 1 passed, locked spec v${t.spec_version} and started`);
       const old = this.db.get("SELECT 1 FROM sessions WHERE task_id=? AND kind='execute'", t.id);
       this.resumeExecute(t, old ? P.revised(t, this.spec(t)) : P.execute(t, this.spec(t), branch, p.main_branch, this.inbox(t), p.allowed));
     } catch (e) { this.setTask(t.id, { error: e.message }); this.log(t.id, 'App', e.message); }
   }
   inbox(t) { return path.join(this.dataDir, 'inbox', t.key); }
   launch(s, p) {
-    if (!s.started) { s.claude_id = crypto.randomUUID(); this.db.update('sessions', s.id, { claude_id: s.claude_id }); } // ID đã dùng không mở mới lại được
+    if (!s.started) { s.claude_id = crypto.randomUUID(); this.db.update('sessions', s.id, { claude_id: s.claude_id }); } // An id that was already used cannot be opened as new
     this.db.update('sessions', s.id, { status: 'running', submitted: 0, start_version: s.task_id ? this.task(s.task_id).spec_version : 0 });
     const t = s.task_id && this.task(s.task_id);
-    const line = (x) => { const l = this.logs.get(s.id) || []; l.push(x); if (l.length > 200) l.shift(); this.logs.set(s.id, l); this.emit('activity', { taskId: s.task_id, line: x }); };
+    const line = (x, type) => { if (s.kind === 'chat') return this.say(s.project_id, type === 'text' ? 'assistant' : 'tool', x); x = x.slice(0, 600); const l = this.logs.get(s.id) || []; l.push(x); if (l.length > 200) l.shift(); this.logs.set(s.id, l); this.emit('activity', { taskId: s.task_id, line: x }); };
     let h;
     try {
       h = launch({ bin: this.claudeBin, session: s, prompt: s.prompt, env: this.env, port: this.mcp.port, dir: path.join(this.dataDir, 'sessions'), model: p.model, allowed: p.allowed,
@@ -312,17 +364,21 @@ class Tracker extends EventEmitter {
     this.procs.set(s.id, h); this.changed();
   }
   fail(s, msg, moved) {
-    if (/authenticat|OAuth|not logged in|\/login/i.test(msg)) msg = `Claude Code chưa đăng nhập hoặc đã hết hạn.`;
-    this.db.update('sessions', s.id, { status: 'error', error: msg, prompt: moved ? 'Phiên trước bị gián đoạn. Kiểm tra trạng thái bằng get_context rồi làm tiếp.' : s.prompt });
-    if (s.task_id) { this.setTask(s.task_id, { error: msg }); this.log(s.task_id, 'App', `Lỗi: ${msg}`); }
+    if (/authenticat|OAuth|not logged in|\/login/i.test(msg)) msg = `Claude Code is not signed in or its sign-in expired.`;
+    this.db.update('sessions', s.id, { status: 'error', error: msg, prompt: moved ? 'The previous run was interrupted. Check the state with get_context and continue.' : s.prompt });
+    if (s.task_id) { this.setTask(s.task_id, { error: msg }); this.log(s.task_id, 'App', `Error: ${msg}`); }
     else this.db.update('requirements', s.requirement_id, { status: 'error', error: msg });
-    this.emit('notify', { title: 'Task gặp lỗi', body: msg }); this.changed(); this.pump();
+    this.emit('notify', { title: 'A task hit an error', body: msg }); this.changed(); this.pump();
   }
   onExit(id, err, moved) {
     const s = this.db.get('SELECT * FROM sessions WHERE id=?', id);
     if (!s) return;
-    if (s.task_id) this.cancelPermissions(s.task_id);
-    if (s.status !== 'running') { this.changed(); return this.pump(); } // đã dừng hoặc đã xếp lại
+    this.cancelPermissions(s.id, 'session_id');
+    if (s.kind === 'chat') {
+      if (s.status === 'running') { this.db.update('sessions', id, { status: 'idle' }); if (err) this.say(s.project_id, 'error', /authenticat|OAuth|not logged in|\/login/i.test(err) ? 'Claude Code is not signed in or its sign-in expired.' : err); }
+      this.changed(); return this.runChat(s.project_id);
+    }
+    if (s.status !== 'running') { this.changed(); return this.pump(); } // stopped or already queued again
     const t = s.task_id && this.task(s.task_id);
     const finished = s.kind === 'interview' ? !!this.db.get('SELECT 1 FROM tasks WHERE requirement_id=?', s.requirement_id)
       : s.kind === 'refine' ? t.spec_version > s.start_version : s.kind === 'review' ? !!s.submitted : t.col !== 'doing';
@@ -331,17 +387,17 @@ class Tracker extends EventEmitter {
     if (err) return this.fail(s, err, moved);
     if (this.db.get("SELECT 1 FROM questions WHERE session_id=? AND status='open'", id)) return set({ status: 'waiting' });
     if (this.deliver(s)) return this.pump();
-    if (s.nudges >= 2) return this.fail(s, 'Claude dừng nhiều lần mà chưa hoàn thành. Xem nhật ký rồi chạy lại.');
-    const todo = { interview: 'Bạn chưa gọi ask_user hoặc create_tasks.', refine: 'Bạn chưa gọi ask_user hoặc update_task_spec.', review: 'Bạn chưa gọi submit_review.',
-      execute: t && `Task chưa xong. Còn thiếu:\n${missing(this.gates(t)[2]).join('\n')}\nLàm tiếp, hoặc gọi ask_user nếu bị vướng.` }[s.kind];
+    if (s.nudges >= 2) return this.fail(s, 'Claude stopped several times without finishing. Check the log, then retry.');
+    const todo = { interview: 'You have not called ask_user or create_tasks.', refine: 'You have not called ask_user or update_task_spec.', review: 'You have not called submit_review.',
+      execute: t && `The task is not finished. Still missing:\n${missing(this.gates(t)[2]).join('\n')}\nContinue, or call ask_user if you are blocked.` }[s.kind];
     set({ status: 'queued', prompt: todo, nudges: s.nudges + 1 });
   }
-  // Chuyển câu trả lời về đúng phiên đã hỏi, khi không còn câu nào đang chờ.
+  // Deliver answers to the session that asked, once none of its questions is open.
   deliver(s) {
     if (this.db.get("SELECT 1 FROM questions WHERE session_id=? AND status='open'", s.id)) return false;
     const qs = this.takeAnswers("kind='question' AND session_id=?", s.id);
     if (!qs.length) return false;
-    this.db.update('sessions', s.id, { status: 'queued', nudges: 0, prompt: `Người dùng đã trả lời:\n\n${P.answers(qs)}\n\nNếu câu trả lời làm đổi yêu cầu đã khóa, gọi return_to_todo. Nếu không, làm tiếp.` });
+    this.db.update('sessions', s.id, { status: 'queued', nudges: 0, prompt: `The user answered:\n\n${P.answers(qs)}\n\nIf an answer changes the locked requirement, call return_to_todo. Otherwise continue.` });
     this.changed(); return true;
   }
 
@@ -349,7 +405,7 @@ class Tracker extends EventEmitter {
   async callTool(s, name, a, signal) {
     s = this.db.get('SELECT * FROM sessions WHERE id=?', s.id);
     const t = s.task_id && this.task(s.task_id);
-    if (s.kind === 'execute' && t.col !== 'doing') throw new Error('Task không còn ở cột Doing. Hãy kết thúc lượt.');
+    if (s.kind === 'execute' && t.col !== 'doing') throw new Error('The task is no longer in Doing. End your turn.');
     const r = await this['tool_' + name](s, a, t, signal);
     this.changed(); return r;
   }
@@ -363,9 +419,12 @@ class Tracker extends EventEmitter {
     return out;
   }
   tool_ask_user(s, a) {
-    if (!String(a.question).trim()) throw new Error('Câu hỏi đang trống');
-    this.ask({ project_id: s.project_id, requirement_id: s.requirement_id, task_id: s.task_id, session_id: s.id, kind: 'question', content: String(a.question), options: (a.options || []).map(String) });
-    return 'Đã gửi câu hỏi. Hỏi xong hết thì kết thúc lượt ngay, app sẽ gọi lại bạn khi có câu trả lời.';
+    if (!String(a.question).trim()) throw new Error('The question is empty');
+    const opts = (a.options || []).map(String);
+    if (opts.length < 2 || opts.length > 4) throw new Error('Give 2 to 4 options');
+    if (!opts.includes(String(a.recommended))) throw new Error('recommended must be copied exactly from options');
+    this.ask({ project_id: s.project_id, requirement_id: s.requirement_id, task_id: s.task_id, session_id: s.id, kind: 'question', content: String(a.question), options: opts, recommended: String(a.recommended), reason: a.reason });
+    return 'Question sent. When you have asked everything, end your turn; the app calls you back with the answers.';
   }
   async cleanSpec(a, projectId) {
     const s = (x) => (x == null ? '' : String(x).trim());
@@ -376,26 +435,26 @@ class Tracker extends EventEmitter {
       testCases: (a.testCases || []).map((c) => ({ id: s(c.id), title: s(c.title), criteria: (c.criteria || []).map(s), precondition: s(c.precondition), steps: s(c.steps), expected: s(c.expected), command: s(c.command), evidenceType: s(c.evidenceType), manualReason: s(c.manualReason) })),
     };
     if (spec.workflow.needed && spec.workflow.mermaid) { const e = await this.validateMermaid(spec.workflow.mermaid); if (e) spec.workflow.error = e; }
-    for (const c of spec.testCases) if (!/^[\w.-]{1,40}$/.test(c.id)) throw new Error(`Mã test case không hợp lệ: "${c.id}"`);
-    // Lệnh chưa được phép không phải lỗi của đặc tả, người dùng sẽ được hỏi riêng.
+    for (const c of spec.testCases) if (!/^[\w.-]{1,40}$/.test(c.id)) throw new Error(`Invalid test case id: "${c.id}"`);
+    // A command that is not allowed yet is not a spec error; the user is asked separately.
     const allowAll = spec.testCases.map((c) => c.command).filter((c) => !parseCommand(c).error);
     const bad = missing(gate1({ spec, openQuestions: 0, deps: [], reviewed: true, onHold: false, allowed: allowAll }));
-    if (!spec.description) bad.unshift('Thiếu description');
+    if (!spec.description) bad.unshift('Missing description');
     return { spec, bad };
   }
   async tool_create_tasks(s, a) {
-    if (!Array.isArray(a.tasks) || !a.tasks.length) throw new Error('Danh sách task đang trống');
-    if (this.db.get("SELECT 1 FROM questions WHERE session_id=? AND status='open'", s.id)) throw new Error('Còn câu hỏi chưa được trả lời. Hãy kết thúc lượt và chờ.');
+    if (!Array.isArray(a.tasks) || !a.tasks.length) throw new Error('The task list is empty');
+    if (this.db.get("SELECT 1 FROM questions WHERE session_id=? AND status='open'", s.id)) throw new Error('Some questions are unanswered. End your turn and wait.');
     const specs = [], bad = [];
     for (const [i, x] of a.tasks.entries()) {
       const c = await this.cleanSpec(x, s.project_id); specs.push(c.spec);
-      if (!x.title || !String(x.title).trim()) c.bad.push('Thiếu title');
-      for (const d of x.dependsOn || []) if (!Number.isInteger(d) || d < 0 || d >= i) c.bad.push(`dependsOn ${d} phải trỏ tới task đứng trước trong danh sách`);
+      if (!x.title || !String(x.title).trim()) c.bad.push('Missing title');
+      for (const d of x.dependsOn || []) if (!Number.isInteger(d) || d < 0 || d >= i) c.bad.push(`dependsOn ${d} must point to an earlier task in the list`);
       bad.push(...c.bad.map((b) => `Task ${i}: ${b}`));
     }
-    if (bad.length) throw new Error(`Chưa tạo task nào. Sửa rồi gọi lại:\n${bad.join('\n')}`);
+    if (bad.length) throw new Error(`No task was created. Fix these and call again:\n${bad.join('\n')}`);
     const made = this.db.tx(() => {
-      if (this.db.get('SELECT 1 FROM tasks WHERE requirement_id=?', s.requirement_id)) throw new Error('Yêu cầu này đã được chia task rồi');
+      if (this.db.get('SELECT 1 FROM tasks WHERE requirement_id=?', s.requirement_id)) throw new Error('This request was already split into tasks');
       const p = this.project(s.project_id); let no = p.next_no; const ids = [];
       a.tasks.forEach((x, i) => {
         const key = `${p.prefix}-${no++}`;
@@ -403,65 +462,65 @@ class Tracker extends EventEmitter {
         ids.push({ id, key });
         this.db.insert('task_specs', { task_id: id, version: 1, spec: JSON.stringify(specs[i]) });
         for (const d of new Set(x.dependsOn || [])) this.db.insert('task_dependencies', { task_id: id, depends_on_id: ids[d].id });
-        this.log(id, 'Claude', 'Tạo task');
+        this.log(id, 'Claude', 'Created the task');
       });
       this.db.update('projects', p.id, { next_no: no });
       this.db.update('requirements', s.requirement_id, { status: 'planned' });
       return ids;
     });
     this.pump();
-    return `Đã tạo ${made.map((x) => x.key).join(', ')}. Hãy kết thúc lượt.`;
+    return `Created ${made.map((x) => x.key).join(', ')}. End your turn.`;
   }
   async tool_update_task_spec(s, a, t) {
-    if (t.col !== 'todo') throw new Error('Đặc tả đã khóa');
-    if (this.openQ(t)) throw new Error('Còn câu hỏi chưa được trả lời. Hãy kết thúc lượt và chờ.');
+    if (t.col !== 'todo') throw new Error('The spec is locked');
+    if (this.openQ(t)) throw new Error('Some questions are unanswered. End your turn and wait.');
     const { spec, bad } = await this.cleanSpec(a, s.project_id);
-    if (bad.length) throw new Error(`Chưa lưu. Sửa rồi gọi lại:\n${bad.join('\n')}`);
+    if (bad.length) throw new Error(`Not saved. Fix these and call again:\n${bad.join('\n')}`);
     this.db.tx(() => {
       const v = this.task(t.id).spec_version + 1;
       this.db.insert('task_specs', { task_id: t.id, version: v, spec: JSON.stringify(spec) });
       this.setTask(t.id, { spec_version: v, ...(a.title && String(a.title).trim() ? { title: String(a.title).trim() } : {}) });
-      this.log(t.id, 'Claude', `Cập nhật đặc tả v${v}`);
+      this.log(t.id, 'Claude', `Updated the spec to v${v}`);
     });
-    return 'Đã lưu. Hãy kết thúc lượt, app sẽ cho rà soát lại.';
+    return 'Saved. End your turn; the app will have it reviewed again.';
   }
   tool_submit_review(s, a, t) {
-    if (s.submitted) throw new Error('Đã nộp kết quả rồi');
-    if (t.spec_version !== s.start_version) throw new Error('Đặc tả đã đổi, kết quả này không còn giá trị');
+    if (s.submitted) throw new Error('The result was already submitted');
+    if (t.spec_version !== s.start_version) throw new Error('The spec changed, so this result no longer applies');
     const issues = (a.issues || []).filter((i) => i && i.text);
-    if (a.passed && issues.length) throw new Error('passed=true thì không được kèm issues. Hãy chọn một.');
-    if (!a.passed && !issues.length) throw new Error('Chưa đạt thì phải nêu issues');
+    if (a.passed && issues.length) throw new Error('passed=true cannot come with issues. Choose one.');
+    if (!a.passed && !issues.length) throw new Error('A failed review must list issues');
     this.db.update('sessions', s.id, { submitted: 1 });
-    if (a.passed) { this.setTask(t.id, { review_version: t.spec_version }); this.log(t.id, 'Rà soát', 'Đạt'); return 'Đã ghi nhận. Hãy kết thúc lượt.'; }
+    if (a.passed) { this.setTask(t.id, { review_version: t.spec_version }); this.log(t.id, 'Review', 'Passed'); return 'Recorded. End your turn.'; }
     const text = issues.map((i) => `- ${i.text}`).join('\n'), rounds = t.review_rounds + 1;
-    this.log(t.id, 'Rà soát', `Chưa đạt lần ${rounds}:\n${text}`);
+    this.log(t.id, 'Review', `Not passed, round ${rounds}:\n${text}`);
     const ref = { project_id: t.project_id, requirement_id: t.requirement_id, task_id: t.id };
     if (rounds >= 3) {
       this.setTask(t.id, { review_rounds: rounds });
-      this.ask({ ...ref, kind: 'override', content: `${t.key} chưa đạt sau ${rounds} lần rà soát:\n${text}`, options: ['Sửa theo góp ý', 'Chấp nhận và làm tiếp'], payload: { reason: text } });
+      this.ask({ ...ref, kind: 'override', content: `${t.key} did not pass after ${rounds} review rounds:\n${text}`, options: ['Fix as suggested', 'Accept and continue'], recommended: 'Fix as suggested', reason: 'The spec gets more precise before any code is written.', payload: { reason: text } });
     } else {
       this.setTask(t.id, { review_rounds: rounds, need_refine: text });
-      for (const i of issues.filter((x) => x.type === 'question')) this.ask({ ...ref, kind: 'question', content: String(i.text), options: (i.options || []).map(String) });
+      for (const i of issues.filter((x) => x.type === 'question')) this.ask({ ...ref, kind: 'question', content: String(i.text), options: (i.options || []).map(String), recommended: i.recommended && String(i.recommended), reason: i.reason });
     }
-    return 'Đã ghi nhận. Hãy kết thúc lượt.';
+    return 'Recorded. End your turn.';
   }
   async head(t) {
     const b = await this.git(t.worktree, ['rev-parse', '--abbrev-ref', 'HEAD']);
-    if (b.stdout.trim() !== t.branch) throw new Error(`Thư mục làm việc phải ở nhánh ${t.branch}, hiện là ${b.stdout.trim()}`);
+    if (b.stdout.trim() !== t.branch) throw new Error(`The working folder must be on branch ${t.branch}, it is on ${b.stdout.trim()}`);
     const st = await this.git(t.worktree, ['status', '--porcelain']);
     if (st.code) throw new Error(st.out);
-    if (st.stdout.trim()) throw new Error(`Còn thay đổi chưa commit:\n${st.stdout.trim().slice(0, 1500)}`);
+    if (st.stdout.trim()) throw new Error(`Uncommitted changes:\n${st.stdout.trim().slice(0, 1500)}`);
     return (await this.git(t.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
   }
-  async push(t) { const r = await this.pushRetry(t.worktree, ['--force-with-lease', '-u', 'origin', `HEAD:refs/heads/${t.branch}`]); if (r.code) throw new Error(`Push không thành công: ${r.out.trim().slice(0, 1000)}`); }
+  async push(t) { const r = await this.pushRetry(t.worktree, ['--force-with-lease', '-u', 'origin', `HEAD:refs/heads/${t.branch}`]); if (r.code) throw new Error(`Push failed: ${r.out.trim().slice(0, 1000)}`); }
   async refreshPr(t) {
     let pr = null;
     for (let i = 0; i < 6; i++) {
-      const r = await this.gh(t, ['pr', 'view', t.branch, '--json', 'number,url,state,headRefOid,mergeable']);
-      if (r.code) { if (!/no pull requests? found/i.test(r.out)) throw new Error(`Không đọc được PR: ${r.out.trim().slice(0, 500)}`); break; }
+      const r = await this.ghRead(t, ['pr', 'view', t.branch, '--json', 'number,url,state,headRefOid,mergeable']);
+      if (r.code) { if (!/no pull requests? found/i.test(r.out)) throw new Error(`Could not read the PR: ${r.out.trim().slice(0, 500)}`); break; }
       pr = JSON.parse(r.stdout);
       if (pr.state !== 'OPEN' || pr.mergeable !== 'UNKNOWN') break;
-      await new Promise((z) => setTimeout(z, 2000)); // GitHub tính khả năng merge ở chế độ nền
+      await new Promise((z) => setTimeout(z, 2000)); // GitHub computes mergeability in the background
     }
     this.setTask(t.id, { pr: pr ? JSON.stringify(pr) : null }); return pr;
   }
@@ -469,16 +528,16 @@ class Tracker extends EventEmitter {
     return this.exclusive(t.id, async () => {
       const p = this.project(t.project_id), sha = await this.head(t);
       const n = await this.git(t.worktree, ['rev-list', '--count', `origin/${p.main_branch}..HEAD`]);
-      if (n.stdout.trim() === '0') throw new Error('Nhánh chưa có commit nào');
+      if (n.stdout.trim() === '0') throw new Error('The branch has no commits yet');
       await this.push(t);
       let pr = await this.refreshPr(t);
       if (!pr || pr.state !== 'OPEN') {
         const r = await this.gh(t, ['pr', 'create', '--base', p.main_branch, '--head', t.branch, '--title', `${t.key}: ${a.title}`, '--body', String(a.body)]);
-        if (r.code) throw new Error(`Không tạo được PR: ${r.out.trim().slice(0, 1000)}`);
-        pr = await this.refreshPr(t); this.log(t.id, 'Claude', `Mở PR ${pr ? pr.url : ''}`);
+        if (r.code) throw new Error(`Could not create the PR: ${r.out.trim().slice(0, 1000)}`);
+        pr = await this.refreshPr(t); this.log(t.id, 'Claude', `Opened PR ${pr ? pr.url : ''}`);
       }
       this.setTask(t.id, { head_sha: sha });
-      return `PR: ${pr ? pr.url : 'đã tạo'}. Tiếp theo gọi run_test_cases.`;
+      return `PR: ${pr ? pr.url : 'created'}. Next, call run_test_cases.`;
     });
   }
   async saveRun(t, tc, sha, { passed: ok, actual, exit, log, source, images }) {
@@ -497,10 +556,10 @@ class Tracker extends EventEmitter {
     const text = stripAnsi(r.out).trimEnd();
     let images = [];
     if (type === 'ui') images = fs.readdirSync(drop, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name).sort().slice(0, 10).map((f) => fs.readFileSync(path.join(drop, f))).filter((b) => isImage(b) && b.length < 2e7);
-    else images = [await this.renderTerminal({ title: `${t.key} ${id === REGRESSION ? 'Bộ test của project' : id}`, command, output: text, code: r.code, sha, at: now() })];
+    else images = [await this.renderTerminal({ title: `${t.key} ${id === REGRESSION ? 'Project tests' : id}`, command, output: text, code: r.code, sha, at: now() })];
     fs.rmSync(drop, { recursive: true, force: true });
     await this.saveRun(t, id, sha, { passed: r.code === 0, exit: r.code, log: `$ ${command}\n${r.out}\n[exit ${r.code}]\n`, source: 'app', images,
-      actual: r.code === 0 ? 'Đạt, exit code 0' : `Không đạt, exit code ${r.code}\n${text.split('\n').slice(-8).join('\n')}` });
+      actual: r.code === 0 ? 'Passed, exit code 0' : `Failed, exit code ${r.code}\n${text.split('\n').slice(-8).join('\n')}` });
     return { ok: r.code === 0, text, noImage: !images.length };
   }
   tool_run_test_cases(s, a, t) {
@@ -508,36 +567,36 @@ class Tracker extends EventEmitter {
       const spec = this.spec(t), sha = await this.head(t), allowed = this.project(t.project_id).allowed;
       const list = spec.testCases.filter((x) => !x.manualReason && (!(a.ids || []).length || a.ids.includes(x.id)));
       const unknown = (a.ids || []).filter((i) => !spec.testCases.some((x) => x.id === i));
-      if (unknown.length) throw new Error(`Không có test case: ${unknown.join(', ')}`);
-      if (this.task(t.id).fail_count >= 3 && !this.db.get("SELECT 1 FROM questions WHERE session_id=? AND status='answered' AND id>?", s.id, this.failMark(t))) throw new Error('Test đã thất bại 3 lần. Gọi ask_user để giải thích vướng mắc và xin hướng xử lý, rồi kết thúc lượt.');
+      if (unknown.length) throw new Error(`No such test case: ${unknown.join(', ')}`);
+      if (this.task(t.id).fail_count >= 3 && !this.db.get("SELECT 1 FROM questions WHERE session_id=? AND status='answered' AND id>?", s.id, this.failMark(t))) throw new Error('Tests failed 3 times. Call ask_user to explain the problem and ask how to proceed, then end your turn.');
       this.setTask(t.id, { head_sha: sha });
       const out = []; let bad = false;
       for (const c of list) {
-        if (!isAllowed(c.command, allowed)) throw new Error(`Lệnh "${c.command}" không còn được cho phép. Gọi ask_user.`);
+        if (!isAllowed(c.command, allowed)) throw new Error(`Command "${c.command}" is no longer allowed. Call ask_user.`);
         const r = await this.execTest(t, sha, c.id, c.command, c.evidenceType); if (!r.ok) bad = true;
-        out.push(`${c.id}: ${r.ok ? 'ĐẠT' : 'KHÔNG ĐẠT'}${r.noImage ? ' (THIẾU HÌNH: test phải lưu hình vào CTT_EVIDENCE_DIR)' : ''}${r.ok ? '' : '\n' + r.text.slice(-3000)}`); this.changed();
+        out.push(`${c.id}: ${r.ok ? 'PASS' : 'FAIL'}${r.noImage ? ' (NO SCREENSHOT: the test must save an image to CTT_EVIDENCE_DIR)' : ''}${r.ok ? '' : '\n' + r.text.slice(-3000)}`); this.changed();
       }
       if (bad) { const n = this.task(t.id).fail_count + 1; this.setTask(t.id, { fail_count: n }); if (n === 3) this.markFail(t); } else if (list.length) this.setTask(t.id, { fail_count: 0 });
-      this.log(t.id, 'App', `Chạy test ở ${sha.slice(0, 7)}: ${out.map((x) => x.split('\n')[0]).join(', ')}`);
+      this.log(t.id, 'App', `Ran tests on ${sha.slice(0, 7)}: ${out.map((x) => x.split('\n')[0]).join(', ')}`);
       const manual = spec.testCases.filter((x) => x.manualReason).map((x) => x.id);
-      return out.join('\n') + (manual.length ? `\nCần nộp hình bằng attach_evidence: ${manual.join(', ')}` : '');
+      return out.join('\n') + (manual.length ? `\nSubmit screenshots with attach_evidence for: ${manual.join(', ')}` : '');
     });
   }
-  // Ghi lại mốc câu hỏi lúc test thất bại lần thứ ba; chỉ câu trả lời sau mốc này mới mở lại việc chạy test.
+  // Remember the latest question when tests fail a third time; only an answer after it reopens testing.
   failMarks = new Map();
   markFail(t) { this.failMarks.set(t.id, this.db.get('SELECT COALESCE(MAX(id),0) m FROM questions').m); }
   failMark(t) { return this.failMarks.get(t.id) ?? 0; }
   tool_attach_evidence(s, a, t) {
     return this.exclusive(t.id, async () => {
       const c = this.spec(t).testCases.find((x) => x.id === a.testCaseId);
-      if (!c || !c.manualReason) throw new Error('Chỉ nộp hình cho test case có manualReason. Test khác do app tự chạy.');
+      if (!c || !c.manualReason) throw new Error('Only submit screenshots for test cases with manualReason. The app runs the others.');
       const f = fs.realpathSync(path.resolve(t.worktree, a.imagePath));
-      if (![t.worktree, this.inbox(t)].some((d) => f.startsWith(fs.realpathSync(d) + path.sep))) throw new Error('Hình phải nằm trong thư mục làm việc hoặc thư mục bằng chứng của task');
-      if (fs.statSync(f).size > 2e7) throw new Error('Hình lớn hơn 20 MB');
-      const b = fs.readFileSync(f); if (!isImage(b)) throw new Error('Chỉ nhận hình PNG hoặc JPG');
+      if (![t.worktree, this.inbox(t)].some((d) => f.startsWith(fs.realpathSync(d) + path.sep))) throw new Error('The image must be inside the working folder or the evidence folder of the task');
+      if (fs.statSync(f).size > 2e7) throw new Error('The image is larger than 20 MB');
+      const b = fs.readFileSync(f); if (!isImage(b)) throw new Error('Only PNG or JPG images are accepted');
       const sha = await this.head(t); this.setTask(t.id, { head_sha: sha });
       await this.saveRun(t, c.id, sha, { passed: true, actual: String(a.actual), source: 'claude', images: [b] });
-      this.log(t.id, 'Claude', `Nộp hình cho ${c.id}, chờ bạn xác nhận`); return 'Đã lưu.';
+      this.log(t.id, 'Claude', `Submitted a screenshot for ${c.id}, waiting for your confirmation`); return 'Saved.';
     });
   }
   tool_request_finish(s, a, t) {
@@ -548,22 +607,22 @@ class Tracker extends EventEmitter {
       if (pr && pr.state === 'OPEN' && pr.headRefOid !== sha) { await this.push(t); pr = await this.refreshPr(t); }
       if (p.regression_command && !this.runs(this.task(t.id)).some((r) => r.tc_id === REGRESSION && r.passed)) await this.execTest(t, sha, REGRESSION, p.regression_command, 'terminal');
       const cur = this.task(t.id), g = this.gates(cur)[2];
-      if (cur.col !== 'doing' || cur.error) throw new Error('Task đã bị dừng. Hãy kết thúc lượt.');
-      if (!passed(g)) return `CHƯA sang Finished. Còn thiếu:\n${missing(g).join('\n')}`;
-      this.setTask(t.id, { col: 'finished' }); this.log(t.id, 'App', 'Cổng 2 đạt, chờ nghiệm thu');
-      this.emit('notify', { title: `${t.key} chờ nghiệm thu`, body: t.title });
-      return 'Task đã sang Finished. Hãy kết thúc lượt.';
+      if (cur.col !== 'doing' || cur.error) throw new Error('The task was stopped. End your turn.');
+      if (!passed(g)) return `NOT moved to Finished. Still missing:\n${missing(g).join('\n')}`;
+      this.setTask(t.id, { col: 'finished' }); this.log(t.id, 'App', 'Gate 2 passed, ready for your approval');
+      this.emit('notify', { title: `${t.key} is ready for your approval`, body: t.title });
+      return 'The task moved to Finished. End your turn.';
     });
   }
-  tool_return_to_todo(s, a, t) { this.toTodo(t, String(a.reason), 'Claude'); return 'Task đã về Todo. Hãy kết thúc lượt.'; }
+  tool_return_to_todo(s, a, t) { this.toTodo(t, String(a.reason), 'Claude'); return 'The task is back in Todo. End your turn.'; }
   tool_approve(s, a, t, signal) {
     const cmd = a.tool_name === 'Bash' ? String(a.input.command || '') : '';
     const always = cmd && !parseCommand(cmd).error && !/[()*,]/.test(cmd) ? cmd.trim() : null;
-    const id = this.ask({ project_id: s.project_id, requirement_id: s.requirement_id, task_id: t.id, session_id: s.id, kind: 'permission',
-      content: `${t.key}: Claude muốn dùng ${a.tool_name}`, options: always ? ['Cho phép', 'Luôn cho phép', 'Từ chối'] : ['Cho phép', 'Từ chối'],
+    const id = this.ask({ project_id: s.project_id, requirement_id: s.requirement_id, task_id: t ? t.id : null, session_id: s.id, kind: 'permission',
+      content: `${t ? t.key : 'Chat'}: ${a.input && a.input.description ? a.input.description : `Claude wants to use ${a.tool_name}`}`, options: always ? ['Allow', 'Always allow', 'Deny'] : ['Allow', 'Deny'],
       payload: { command: cmd || JSON.stringify(a.input, null, 2).slice(0, 4000), always } });
     return new Promise((resolve) => {
-      const end = (ok) => resolve(JSON.stringify(ok ? { behavior: 'allow', updatedInput: a.input } : { behavior: 'deny', message: 'Người dùng không cho phép. Tìm cách khác hoặc gọi ask_user.' }));
+      const end = (ok) => resolve(JSON.stringify(ok ? { behavior: 'allow', updatedInput: a.input } : { behavior: 'deny', message: 'The user did not allow this. Find another way or call ask_user.' }));
       this.waits.set(id, end);
       signal.addEventListener('abort', () => { if (this.waits.delete(id) && !this.closed) { this.db.update('questions', id, { status: 'cancelled' }); this.changed(); end(false); } });
     });
@@ -572,8 +631,10 @@ class Tracker extends EventEmitter {
   // ---------- Git ----------
   git(cwd, args, timeout = 60000) { return run('git', args, { cwd, timeout, env: { ...this.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }); }
   gh(t, args) { return run(this.ghBin, args, { cwd: fs.existsSync(t.worktree) ? t.worktree : this.project(t.project_id).folder, timeout: 90000, env: { ...this.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } }); }
+  // Reads are safe to repeat when the network or GitHub hiccups.
+  async ghRead(t, args) { let r; for (let i = 0; i < 3; i++) { r = await this.gh(t, args); if (r.code === 0 || !/connect|timeout|timed out|TLS|EOF|HTTP 5\d\d|HTTP 401|reset|no such host/i.test(r.out)) break; await new Promise((z) => setTimeout(z, this.retryDelay ?? 1500)); } return r; }
 
-  // ---------- Đọc dữ liệu ----------
+  // ---------- Reading data ----------
   runs(t) {
     if (!t.head_sha) return [];
     const last = new Map();
@@ -590,26 +651,27 @@ class Tracker extends EventEmitter {
   }
   label(t) {
     const L = (text, tone) => ({ text, tone });
-    if (t.col === 'done') return L('Đã merge', 'ok');
-    if (t.error) return /^(Project chưa nối|Không lấy được nhánh)/.test(t.error) ? L('Chờ GitHub', 'ask') : L('Lỗi', 'bad');
+    if (t.col === 'done') return L('Merged', 'ok');
+    if (t.error) return /^(This project is not connected|Could not fetch branch)/.test(t.error) ? L('Waiting for GitHub', 'ask') : L('Error', 'bad');
     const q = this.db.all("SELECT kind FROM questions WHERE task_id=? AND status='open'", t.id);
-    if (q.some((x) => x.kind === 'permission' || x.kind === 'command')) return L('Chờ cấp quyền', 'ask');
-    if (q.length) return L('Cần trả lời', 'ask');
-    if (t.col === 'finished') return t.merge_error ? L('Merge lỗi', 'bad') : L('Chờ nghiệm thu', 'ask');
-    if (t.on_hold) return L('Tạm giữ', 'mute');
+    if (q.some((x) => x.kind === 'permission' || x.kind === 'command')) return L('Needs permission', 'ask');
+    if (q.length) return L('Needs answer', 'ask');
+    if (t.col === 'finished') return t.merge_error ? L('Merge failed', 'bad') : L('Ready to approve', 'ask');
+    if (t.on_hold) return L('Hold', 'mute');
     const s = this.db.get(`SELECT kind,status FROM sessions WHERE task_id=? AND status IN ${ACTIVE} ORDER BY id DESC LIMIT 1`, t.id);
-    if (t.col === 'doing') return s && s.status === 'running' ? L('Đang chạy', 'run') : L('Chờ đến lượt', 'mute');
-    if (s) return s.kind === 'review' ? L('Đang rà soát', 'run') : L('Đang làm rõ', 'run');
+    if (t.col === 'doing') return s && s.status === 'running' ? L('Running', 'run') : L('Queued', 'mute');
+    if (s) return s.kind === 'review' ? L('In review', 'run') : L('Clarifying', 'run');
     const bad = this.gates(t)[1].filter((x) => !x.ok);
-    return !bad.length ? L('Sẵn sàng', 'ok') : bad.every((x) => x.id === 'G1-7') ? L('Chờ task khác', 'mute') : L('Đang làm rõ', 'run');
+    return !bad.length ? L('Ready', 'ok') : bad.every((x) => x.id === 'G1-7') ? L('Waiting for task', 'mute') : L('Clarifying', 'run');
   }
   snapshot(projectId) {
     const questions = this.db.all("SELECT q.*,p.name project,t.key task_key,t.title task_title FROM questions q JOIN projects p ON p.id=q.project_id LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' ORDER BY q.id")
       .map((q) => ({ ...q, options: JSON.parse(q.options), payload: JSON.parse(q.payload || 'null') }));
     return {
       login: this.login || null,
-      projects: this.db.all('SELECT * FROM projects ORDER BY name').map((p) => ({ ...p, allowed: JSON.parse(p.allowed_commands), questions: questions.filter((q) => q.project_id === p.id).length })),
+      projects: this.db.all('SELECT * FROM projects ORDER BY name').map((p) => ({ ...p, allowed: JSON.parse(p.allowed_commands), questions: questions.filter((q) => q.project_id === p.id).length + this.db.get("SELECT COUNT(*) n FROM tasks WHERE project_id=? AND col='finished'", p.id).n })),
       questions,
+      approvals: this.db.all("SELECT t.*,p.name project FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.col='finished' ORDER BY t.id").map((t) => { const spec = this.spec(t), g = this.gates(t)[3]; return { id: t.id, project_id: t.project_id, project: t.project, key: t.key, title: t.title, summary: t.summary, tcs: spec.testCases.length, passed: this.runs(t).filter((r) => r.passed && r.tc_id !== REGRESSION).length, ready: passed(g), missing: missing(g), busy: this.busy.has(t.id), error: t.merge_error, pr: JSON.parse(t.pr || 'null') }; }),
       requirements: this.db.all("SELECT * FROM requirements WHERE project_id=? AND status<>'planned' ORDER BY id", projectId ?? 0),
       tasks: this.db.all('SELECT * FROM tasks WHERE project_id=? ORDER BY id', projectId ?? 0).map((t) => {
         const spec = this.spec(t), runs = this.runs(t).filter((r) => r.tc_id !== REGRESSION), pr = JSON.parse(t.pr || 'null');
@@ -622,15 +684,15 @@ class Tracker extends EventEmitter {
   detail(id) {
     const t = this.task(id);
     const s = this.db.all('SELECT id FROM sessions WHERE task_id=? ORDER BY id', id);
-    return { ...t, authError: /^Claude Code chưa đăng nhập/.test(t.error || ''), pr: JSON.parse(t.pr || 'null'), label: this.label(t), spec: this.spec(t), gates: this.gates(t), runs: this.runs(t), deps: this.deps(t),
+    return { ...t, authError: /^Claude Code is not signed in/.test(t.error || ''), pr: JSON.parse(t.pr || 'null'), label: this.label(t), spec: this.spec(t), gates: this.gates(t), runs: this.runs(t), deps: this.deps(t),
       requirement: this.db.get('SELECT content FROM requirements WHERE id=?', t.requirement_id).content, regression: REGRESSION,
       events: this.db.all('SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 200', id), activity: s.flatMap((x) => this.logs.get(x.id) || []).slice(-120),
       busy: this.busy.has(id), active: !!this.db.get(`SELECT 1 FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, id) };
   }
   image(id) {
-    const e = this.db.get('SELECT * FROM evidence WHERE id=?', id); if (!e) throw new Error('Không tìm thấy hình');
+    const e = this.db.get('SELECT * FROM evidence WHERE id=?', id); if (!e) throw new Error('Image not found');
     const b = fs.readFileSync(e.path);
-    if (crypto.createHash('sha256').update(b).digest('hex') !== e.sha256) throw new Error('Hình đã bị thay đổi sau khi lưu');
+    if (crypto.createHash('sha256').update(b).digest('hex') !== e.sha256) throw new Error('The image was changed after it was saved');
     return `data:image/${b[0] === 0x89 ? 'png' : 'jpeg'};base64,${b.toString('base64')}`;
   }
 }

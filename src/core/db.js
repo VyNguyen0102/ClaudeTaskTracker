@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS questions(
   task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE, session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, content TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]', payload TEXT,
   status TEXT NOT NULL DEFAULT 'open', answer TEXT, delivered INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_messages(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  role TEXT NOT NULL, text TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY, task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
   actor TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -56,6 +59,7 @@ CREATE TABLE IF NOT EXISTS events(
 function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  for (const c of ['recommended TEXT', 'reason TEXT']) try { db.exec(`ALTER TABLE questions ADD COLUMN ${c}`); } catch { /* already there */ }
   const cache = new Map();
   const st = (q) => { if (!cache.has(q)) cache.set(q, db.prepare(q)); return cache.get(q); };
   const api = {

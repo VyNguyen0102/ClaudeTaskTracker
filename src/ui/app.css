@@ -52,3 +52,10 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);colo
 .banner+.banner{margin-top:8px}.banner{display:flex;gap:12px;align-items:center;margin:14px 20px 0;padding:10px 14px;border-radius:9px;background:var(--ask-bg)}.banner .lbl{color:inherit;opacity:.85}
 .code{font:600 28px/1.3 Menlo,"DejaVu Sans Mono",monospace;letter-spacing:.08em;text-align:center;background:var(--col);border-radius:9px;padding:16px;margin:12px 0;user-select:all}
 label.f input[type=checkbox]{margin-right:6px}details summary{cursor:pointer}
+#app.chatting .board{grid-template-columns:repeat(4,minmax(168px,1fr));gap:9px;padding:14px}#app.chatting{grid-template-columns:228px minmax(0,1fr) 370px}#chat{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.chatting~#drawer{right:370px;width:min(780px,calc(100vw - 598px))}
+.ch{display:flex;align-items:center;gap:8px;padding:14px 12px 14px 16px;border-bottom:1px solid var(--line)}.msgs{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}.cf{padding:10px 14px 14px;border-top:1px solid var(--line)}.cf textarea{min-height:0;resize:none;margin-bottom:8px}
+.msg{overflow-wrap:anywhere}.msg.user{align-self:flex-end;max-width:88%;background:var(--accent-bg);border-radius:10px;padding:7px 11px}.msg.error{background:var(--bad-bg);color:var(--bad);border-radius:8px;padding:8px 11px}.msg.info{color:var(--soft);font-size:12.5px}.msg code{font:12px Menlo,"DejaVu Sans Mono",monospace;background:var(--col);border-radius:4px;padding:1px 4px}
+.tool{color:var(--soft);font-size:12.5px;overflow-wrap:anywhere}.msgs .box{margin:0}
+.sug{margin-left:8px;font-size:11.5px;font-weight:500;opacity:.85}.row button.on,.head button.on{border-color:var(--accent);color:var(--accent)}.list h3{font-size:14px;margin:4px 0 10px}.list h3:not(:first-child){margin-top:22px}.banner.flat{margin:0 0 10px}.no{color:var(--bad)}
+#toast.err{background:var(--bad-bg);color:var(--bad);border:1px solid var(--bad);cursor:pointer}#toast.on{pointer-events:auto}

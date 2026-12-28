@@ -1,27 +1,27 @@
 'use strict';
-// Lệnh test được chạy KHÔNG qua shell. Mọi ký tự điều khiển shell nằm ngoài dấu nháy đều bị từ chối.
+// Test commands run WITHOUT a shell. Any shell control character outside quotes is rejected.
 function parseCommand(text) {
   const args = []; let cur = '', quote = null, has = false;
   const s = String(text || '').trim();
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === '\n' || c === '\r' || c === '\0') return { error: 'Lệnh phải nằm trên một dòng' };
+    if (c === '\n' || c === '\r' || c === '\0') return { error: 'The command must be on one line' };
     if (quote) {
       if (c === quote) quote = null;
-      else if (quote === '"' && (c === '$' || c === '`' || c === '\\')) return { error: `Không cho phép ký tự ${c} trong lệnh` };
+      else if (quote === '"' && (c === '$' || c === '`' || c === '\\')) return { error: `Character not allowed: ${c} ` };
       else cur += c;
     } else if (c === '"' || c === "'") { quote = c; has = true; }
     else if (/\s/.test(c)) { if (has || cur) { args.push(cur); cur = ''; has = false; } }
-    else if (';&|<>`$\\(){}!'.includes(c)) return { error: `Không cho phép ký tự ${c} trong lệnh` };
+    else if (';&|<>`$\\(){}!'.includes(c)) return { error: `Character not allowed: ${c} ` };
     else cur += c;
   }
-  if (quote) return { error: 'Thiếu dấu nháy đóng' };
+  if (quote) return { error: 'Missing closing quote' };
   if (has || cur) args.push(cur);
-  if (!args.length) return { error: 'Chưa có lệnh' };
-  if (/^[A-Za-z_]\w*=/.test(args[0])) return { error: 'Không đặt biến môi trường trong lệnh' };
+  if (!args.length) return { error: 'No command given' };
+  if (/^[A-Za-z_]\w*=/.test(args[0])) return { error: 'Do not set environment variables in the command' };
   return { args };
 }
-// Đúng khi một mục cho phép là phần đầu của lệnh, tính theo từng tham số.
+// True when an allowed entry is a prefix of the command, compared argument by argument.
 function isAllowed(text, allowed) {
   const p = parseCommand(text);
   if (p.error) return false;

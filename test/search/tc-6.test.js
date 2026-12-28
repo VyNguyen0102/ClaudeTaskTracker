@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const html = fs.readFileSync(path.join(__dirname, '../../src/ui/index.html'), 'utf8');
 
-test('TC-6: index.html nạp search.js trước app.js', () => {
+test('TC-6: index.html loads search.js before app.js', () => {
   const srcs = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)].map(m => m[1]);
   const iSearch = srcs.indexOf('search.js');
   const iApp = srcs.indexOf('app.js');

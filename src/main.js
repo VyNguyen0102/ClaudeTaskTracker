@@ -12,7 +12,7 @@ let win, tracker, helper;
 const UI = path.join(__dirname, 'ui', 'index.html');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-// Vẽ hình terminal từ output thật của lần chạy.
+// Draws the terminal image from the run's real output.
 async function renderTerminal({ title, command, output, code, sha, at }) {
   const all = output.split('\n'), lines = all.slice(-70).map((l) => l.slice(0, 400));
   const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
@@ -21,7 +21,7 @@ async function renderTerminal({ title, command, output, code, sha, at }) {
   pre{margin:0;padding:16px 18px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
   .c{color:#8fc7ff}.m{color:#8b94a0}.ok{color:#79d18b}.no{color:#ff8f85}</style>
   <header><span>${esc(title)}</span><span>commit ${esc(sha.slice(0, 10))} · ${esc(at)}</span></header>
-  <pre><span class="c">$ ${esc(command)}</span>\n${all.length > 70 ? `<span class="m">[Lược ${all.length - 70} dòng đầu, xem đủ trong log]</span>\n` : ''}${esc(lines.join('\n'))}\n<span class="${code === 0 ? 'ok' : 'no'}">exit code ${code}</span></pre>`;
+  <pre><span class="c">$ ${esc(command)}</span>\n${all.length > 70 ? `<span class="m">[Skipped the first ${all.length - 70} lines, see the log for everything]</span>\n` : ''}${esc(lines.join('\n'))}\n<span class="${code === 0 ? 'ok' : 'no'}">exit code ${code}</span></pre>`;
   const w = new BrowserWindow({ show: false, width: 960, height: 400, useContentSize: true, webPreferences: { offscreen: true, sandbox: true, javascript: true } });
   try {
     await w.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'));
@@ -33,7 +33,7 @@ async function renderTerminal({ title, command, output, code, sha, at }) {
       if (!img.isEmpty() && img.getSize().height >= h) return img.toPNG();
       await new Promise((r) => setTimeout(r, 150));
     }
-    throw new Error('Không tạo được hình terminal');
+    throw new Error('Could not create the terminal image');
   } finally { w.destroy(); }
 }
 async function validateMermaid(text) {
@@ -44,18 +44,18 @@ async function validateMermaid(text) {
   return helper.webContents.executeJavaScript(`mermaid.render('v'+Date.now(), ${JSON.stringify(text)}).then(()=>null, e=>String(e.message||e).slice(0,400))`);
 }
 
-const methods = ['snapshot', 'detail', 'image', 'updateProject', 'removeProject', 'checkProject', 'startLogin', 'sendLoginCode', 'cancelLogin', 'previewRepo', 'createRepo', 'pushMain', 'addRequirement', 'answer', 'hold', 'stopTask', 'retry', 'confirmRun', 'accept', 'reject'];
+const methods = ['snapshot', 'detail', 'image', 'updateProject', 'removeProject', 'checkProject', 'startLogin', 'sendLoginCode', 'cancelLogin', 'previewRepo', 'createRepo', 'pushMain', 'addRequirement', 'answer', 'hold', 'stopTask', 'retry', 'confirmRun', 'accept', 'reject', 'answerSuggested', 'changeTask', 'chat', 'sendChat', 'stopChat', 'clearChat'];
 ipcMain.handle('call', async (e, name, args) => {
   if (e.senderFrame !== win?.webContents.mainFrame) return { error: 'forbidden' };
   try {
     if (name === 'pickProject') {
-      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], buttonLabel: 'Thêm project' });
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], buttonLabel: 'Add project' });
       return { value: r.canceled ? null : await tracker.addProject(r.filePaths[0]) };
     }
     if (name === 'openUrl') { if (/^https:\/\/[^/]+\/.+\/pull\/\d+$/.test(args[0])) await shell.openExternal(args[0]); return {}; }
     if (name === 'openLogin') { const u = tracker.loginUrl(); if (u) await shell.openExternal(u); return {}; }
     if (name === 'openHelp') { const u = { claude: 'https://code.claude.com/docs/en/setup', gh: 'https://cli.github.com' }[args[0]]; if (u) await shell.openExternal(u); return {}; }
-    if (!methods.includes(name)) throw new Error('Không hỗ trợ');
+    if (!methods.includes(name)) throw new Error('Not supported');
     return { value: await tracker[name](...args) };
   } catch (x) { return { error: x.message }; }
 });
@@ -89,5 +89,5 @@ app.whenReady().then(async () => {
   tracker.on('problem', (e) => console.error(e));
   await tracker.start();
   createWindow();
-}).catch((e) => { dialog.showErrorBox('Không mở được ClaudeTaskTracker', e.message); app.quit(); });
+}).catch((e) => { dialog.showErrorBox('ClaudeTaskTracker could not open', e.message); app.quit(); });
 module.exports = { get tracker() { return tracker; } };

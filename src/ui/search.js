@@ -1,5 +1,5 @@
-// Hàm thuần so khớp task theo mã (key) hoặc tiêu đề (title).
-// Dùng được cả trong trình duyệt (window.matchTask) lẫn Node (module.exports).
+// Matches a task by key or title, ignoring case and Vietnamese accents.
+// Works in the browser (window.matchTask) and in Node (module.exports).
 (function () {
   function normalize(s) {
     return String(s == null ? '' : s)

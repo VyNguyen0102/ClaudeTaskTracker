@@ -14,10 +14,10 @@ function world(scenario = '') {
   delete env.NODE_TEST_CONTEXT;
   const make = () => new Tracker({ dataDir: path.join(dir, 'data'), env, renderTerminal: async () => PNG, claudeBin: path.join(__dirname, 'fixtures/fake-claude.js'), ghBin: path.join(__dirname, 'fixtures/fake-gh.js') });
   const w = { dir, repo, bare, env, make, tr: make(), sh, calls: () => fs.readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), tools: () => fs.readFileSync(env.FAKE_LOG + '.tools', 'utf8') };
-  w.until = async (f, what = f, ms = 40000) => { const end = Date.now() + ms; for (;;) { const r = f(); if (r) return r; if (Date.now() > end) { let l = ''; try { l = w.tools().slice(-3000); } catch {} throw new Error(`Hết giờ chờ: ${what}\n${JSON.stringify(w.tr.db.all('SELECT key,col,error,need_refine FROM tasks'))}\n${JSON.stringify(w.tr.db.all('SELECT kind,status,error FROM sessions'))}\n${l}`); } await new Promise((r2) => setTimeout(r2, 40)); } };
+  w.until = async (f, what = f, ms = 40000) => { const end = Date.now() + ms; for (;;) { const r = f(); if (r) return r; if (Date.now() > end) { let l = ''; try { l = w.tools().slice(-3000); } catch {} throw new Error(`Timed out waiting for: ${what}\n${JSON.stringify(w.tr.db.all('SELECT key,col,error,need_refine FROM tasks'))}\n${JSON.stringify(w.tr.db.all('SELECT kind,status,error FROM sessions'))}\n${l}`); } await new Promise((r2) => setTimeout(r2, 40)); } };
   w.q = (kind) => w.tr.snapshot(w.pid).questions.find((x) => !kind || x.kind === kind);
   w.t = (key) => w.tr.snapshot(w.pid).tasks.find((x) => x.key === key);
-  w.begin = async () => { await w.tr.start(); w.pid = await w.tr.addProject(repo); w.tr.addRequirement(w.pid, 'Thêm hàm cộng và trừ'); const q = await w.until(() => w.q('question'), 'câu hỏi'); w.tr.answer(q.id, 'Có'); };
+  w.begin = async () => { await w.tr.start(); w.pid = await w.tr.addProject(repo); w.tr.addRequirement(w.pid, 'Add add and subtract functions'); const q = await w.until(() => w.q('question'), 'question(s)'); w.tr.answer(q.id, 'Yes'); };
   w.end = () => { w.tr.stop(); };
   return w;
 }

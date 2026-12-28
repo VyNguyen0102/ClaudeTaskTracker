@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// gh giả cho test: PR lưu trong file JSON, merge squash thật vào repo bare.
+// Fake gh for tests: PRs live in a JSON file, squash merges are real on a bare repo.
 const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
 const a = process.argv.slice(2), F = process.env.FAKE_GH_STATE, bare = process.env.FAKE_ORIGIN;
 const st = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F, 'utf8')) : { prs: [] };

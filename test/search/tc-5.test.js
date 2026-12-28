@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const code = fs.readFileSync(path.join(__dirname, '../../src/ui/search.js'), 'utf8');
 
-test('TC-5: chạy được trong ngữ cảnh trình duyệt không có module', () => {
+test('TC-5: works in a browser without module', () => {
   const context = vm.createContext({ window: {} });
   assert.doesNotThrow(() => vm.runInContext(code, context));
   assert.strictEqual(typeof context.window.matchTask, 'function');

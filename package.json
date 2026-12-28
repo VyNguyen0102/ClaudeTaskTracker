@@ -1,11 +1,11 @@
 {
   "name": "claude-task-tracker",
-  "version": "0.1.0",
-  "description": "Bảng task cho Claude Code",
+  "version": "0.2.0",
+  "description": "Task board for Claude Code",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test --test-force-exit test/*.test.js",
+    "test": "node --test --test-force-exit test/*.test.js test/search/*.test.js",
     "test:ui": "node test/ui-shots.js",
     "pack": "electron-packager . ClaudeTaskTracker --platform=darwin --out=dist --overwrite --app-bundle-id=local.claudetasktracker --ignore=^/test --ignore=^/docs --ignore=^/dist"
   },

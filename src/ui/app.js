@@ -49,7 +49,7 @@ function render() {
   if (leaveEmptyInbox()) return;
   // The search query belongs to one project: every way of switching projects ends here.
   if (S.searchProject !== S.project) { delete S.drafts.search; S.searchProject = S.project; }
-  renderSide(); S.view === 'inbox' ? renderInbox() : renderBoard(); renderDrawer(); renderChat(); loginModal(); if (S.project && S.checked !== S.project) { S.checked = S.project; check(); } }
+  renderSide(); S.view === 'inbox' ? renderInbox() : renderBoard(); renderDrawer(); renderChat(); renderBanners(); loginModal(); if (S.project && S.checked !== S.project) { S.checked = S.project; check(); } }
 const needs = () => S.data.questions.length + S.data.approvals.length;
 function renderSide() {
   const d = S.data;
@@ -78,20 +78,39 @@ function card(t) {
 }
 const chatBtn = () => `<button data-act="chat" class="${S.chatOpen ? 'on' : ''}" ${S.project ? '' : 'disabled'} title="Cmd+J">Chat</button>`;
 const fixBtn = (c, cls = '') => { const busy = c.act === 'push-main' && S.pushing; return c.act ? `<button class="${cls}" data-act="${h(c.act)}" ${busy ? 'disabled' : ''}>${busy ? 'Pushing' : h(c.label)}</button>` : ''; };
+// The board banners, each with a key that says which banner it is (see renderBanners for the order).
 function banner(p) {
   const L = S.data.login, q = S.data.questions.filter((x) => x.project_id === p.id).length;
   const mine = S.data.questions.filter((x) => x.project_id === p.id), perm = mine.find(isPerm), sug = mine.filter((x) => x.recommended).length;
   const more = (k) => (k > 0 ? `<button data-act="inbox">${k} more</button>` : '');
-  const ask = perm ? `<div class="banner"><div class="grow"><b>${h(perm.content)}</b>${perm.payload?.command ? `<code title="${h(perm.payload.command)}">${h(perm.payload.command)}</code>` : ''}</div>${optBtns(perm)}${more(q - 1)}</div>`
-    : q ? `<div class="banner"><div class="grow"><b>Claude has ${n(q, 'question')} for you.</b></div>${sug ? `<button data-act="suggested" data-id="${p.id}">Accept ${sug === 1 ? 'suggestion' : 'all suggestions'}</button>` : ''}<button class="primary" data-act="inbox">Answer</button></div>` : '';
-  if (L && !S.loginOpen && L.status !== 'ok') return `${ask}<div class="banner"><div class="grow">${L.status === 'error' ? h(L.message) : L.kind === 'install-gh' ? `<b>Installing GitHub CLI.</b> ${h(L.message)}` : '<b>Waiting for you to sign in.</b>'}</div><button data-act="show-login">Xem</button></div>`;
-  return ask + setup(p);
+  const out = [];
+  if (perm) out.push({ key: `perm:${perm.id}`, html: `<div class="banner" data-key="perm:${perm.id}"><div class="grow"><b>${h(perm.content)}</b>${perm.payload?.command ? `<code title="${h(perm.payload.command)}">${h(perm.payload.command)}</code>` : ''}</div>${optBtns(perm)}${more(q - 1)}</div>` });
+  else if (q) out.push({ key: 'questions', html: `<div class="banner" data-key="questions"><div class="grow"><b>Claude has ${n(q, 'question')} for you.</b></div>${sug ? `<button data-act="suggested" data-id="${p.id}">Accept ${sug === 1 ? 'suggestion' : 'all suggestions'}</button>` : ''}<button class="primary" data-act="inbox">Answer</button></div>` });
+  if (L && !S.loginOpen && L.status !== 'ok') out.push({ key: 'login', html: `<div class="banner" data-key="login"><div class="grow">${L.status === 'error' ? h(L.message) : L.kind === 'install-gh' ? `<b>Installing GitHub CLI.</b> ${h(L.message)}` : '<b>Waiting for you to sign in.</b>'}</div><button data-act="show-login">View</button></div>` });
+  else { const s = setup(p); if (s) out.push({ key: 'setup', html: s }); }
+  return out;
 }
+// Banners float in #banners, newest on top, so the board never moves when one comes or goes.
+function renderBanners() {
+  const p = S.view === 'board' && S.data && S.data.projects.find((x) => x.id === S.project);
+  const list = p ? banner(p) : [];
+  S.bannerTimes = trackShown(S.bannerTimes, list.map((b) => b.key), Date.now());
+  paint($('#banners'), orderBanners(list.map((b) => ({ ...b, created: S.bannerTimes[b.key] }))).map((b) => b.html).join(''));
+  layoutBanners();
+}
+// Keeps the last card and the toast clear of the stack.
+function layoutBanners() {
+  const st = $('#banners'), on = !!st.querySelector('.banner'), top = on ? st.getBoundingClientRect().top : innerHeight;
+  const gap = innerHeight - top, b = $('#main .board');
+  if (b) b.style.paddingBottom = on ? `${Math.ceil(gap) + 12}px` : '';
+  $('#toast').style.bottom = on ? `${Math.ceil(gap) + 12}px` : '';
+}
+addEventListener('resize', layoutBanners);
 function setup(p) {
   const c = S.checks[p.id]; if (!c) return '';
   const bad = c.filter((x) => !x.ok); if (!bad.length) return '';
   const n = bad.find((x) => x.act) || bad[0];
-  return `<div class="banner"><div class="grow"><b>${h(n.name)}</b> ${h(n.fix)}${bad.length > 1 ? ` <span class="lbl">${bad.length} steps left.</span>` : ''}</div>${fixBtn(n, 'primary')}</div>`;
+  return `<div class="banner" data-key="setup"><div class="grow"><b>${h(n.name)}</b> ${h(n.fix)}${bad.length > 1 ? ` <span class="lbl">${bad.length} steps left.</span>` : ''}</div>${fixBtn(n, 'primary')}</div>`;
 }
 const checksHtml = (c) => (c ? c.map((x) => `<div class="gate"><span class="${x.ok ? 'y' : 'n'}">${x.ok ? '✓' : '○'}</span><div class="row"><div class="grow">${h(x.name)}${x.ok ? '' : `<div class="lbl">${h(x.fix)}</div>`}</div>${fixBtn(x)}</div></div>`).join('') : 'Checking the environment');
 async function check(id = S.project) {
@@ -123,12 +142,13 @@ function renderBoard() {
   }).join('');
   const q = S.drafts.search ?? '', filtering = q.trim() !== '';
   paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<input type="search" aria-label="Search tasks" placeholder="Search by key or title" data-draft="search" autocomplete="off" spellcheck="false"><button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}<button class="primary" data-act="new-req">New request</button></div>
-  ${banner(p)}<div class="board" data-scroll="board">${COLS.map(([c, n]) => {
+  <div class="board" data-scroll="board">${COLS.map(([c, n]) => {
     const all = S.data.tasks.filter((t) => t.col === c), l = filtering ? all.filter((t) => matchTask(t, q)) : all, extra = c === 'todo' ? reqs : '';
     const empty = { todo: 'Click "New request" to start.', doing: 'Tasks move here on their own once they are ready.', finished: 'Finished tasks wait here for your approval.', done: 'Merged tasks.' }[c];
     const msg = all.length && !l.length ? '<div class="empty">No matching tasks</div>' : !all.length && !extra ? `<div class="empty">${empty}</div>` : '';
     return `<section class="col c-${c}" data-col="${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${extra}${l.map(card).join('')}${msg}</section>`;
   }).join('')}</div>`);
+  layoutBanners(); // a repaint drops the board's bottom padding
 }
 function question(q) {
   const fixed = isPerm(q), key = 'q' + q.id;

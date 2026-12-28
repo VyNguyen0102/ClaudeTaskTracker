@@ -15,8 +15,10 @@ const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
 const chip = (l) => `<span class="chip ${h(l.tone)}">${h(l.text)}</span>`;
 
 // Repaints without losing typed text, the caret or scroll positions.
+// During an IME composition (Telex, VNI) the area holding the focus waits until the composition ends.
 function paint(el, html) {
   if (el._html === html) return false;
+  if (S.composing && el.contains(document.activeElement)) { S.pendingRender = true; return false; }
   const a = document.activeElement, key = a && el.contains(a) && a.dataset.draft, sel = key && [a.selectionStart, a.selectionEnd];
   const act = a && el.contains(a) && !key && a.dataset.act && [a.dataset.act, a.dataset.id];
   const sc = [...el.querySelectorAll('[data-scroll]')].map((x) => [x.dataset.scroll, x.scrollTop, x.scrollLeft]);
@@ -38,7 +40,10 @@ async function refresh() {
   if (S.chatOpen && S.project) S.chat = await call('chat', S.project);
   render();
 }
-function render() { renderSide(); S.view === 'inbox' ? renderInbox() : renderBoard(); renderDrawer(); renderChat(); loginModal(); if (S.project && S.checked !== S.project) { S.checked = S.project; check(); } }
+function render() {
+  // The search query belongs to one project: every way of switching projects ends here.
+  if (S.searchProject !== S.project) { delete S.drafts.search; S.searchProject = S.project; }
+  renderSide(); S.view === 'inbox' ? renderInbox() : renderBoard(); renderDrawer(); renderChat(); loginModal(); if (S.project && S.checked !== S.project) { S.checked = S.project; check(); } }
 const needs = () => S.data.questions.length + S.data.approvals.length;
 function renderSide() {
   const d = S.data;
@@ -96,11 +101,13 @@ function renderBoard() {
     const n = S.data.questions.filter((q) => q.requirement_id === r.id).length;
     return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div><div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>` : '<span class="chip run">Interviewing</span></div>'}</div>`;
   }).join('');
-  paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}<button class="primary" data-act="new-req">New request</button></div>
+  const q = S.drafts.search ?? '', filtering = q.trim() !== '';
+  paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<input type="search" aria-label="Search tasks" placeholder="Search by key or title" data-draft="search" autocomplete="off" spellcheck="false"><button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}<button class="primary" data-act="new-req">New request</button></div>
   ${banner(p)}<div class="board" data-scroll="board">${COLS.map(([c, n]) => {
-    const l = S.data.tasks.filter((t) => t.col === c), extra = c === 'todo' ? reqs : '';
+    const all = S.data.tasks.filter((t) => t.col === c), l = filtering ? all.filter((t) => matchTask(t, q)) : all, extra = c === 'todo' ? reqs : '';
     const empty = { todo: 'Click "New request" to start.', doing: 'Tasks move here on their own once they are ready.', finished: 'Finished tasks wait here for your approval.', done: 'Merged tasks.' }[c];
-    return `<section class="col c-${c}" data-col="${c}"><h2><i></i>${n} <b>${l.length}</b></h2>${extra}${l.map(card).join('')}${!l.length && !extra ? `<div class="empty">${empty}</div>` : ''}</section>`;
+    const msg = all.length && !l.length ? '<div class="empty">No matching tasks</div>' : !all.length && !extra ? `<div class="empty">${empty}</div>` : '';
+    return `<section class="col c-${c}" data-col="${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${extra}${l.map(card).join('')}${msg}</section>`;
   }).join('')}</div>`);
 }
 function question(q) {
@@ -236,7 +243,23 @@ const acts = {
   async 'do-remove'() { await call('removeProject', S.project); closeModal(); S.project = null; S.task = null; refresh(); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && acts[b.dataset.act]) Promise.resolve(acts[b.dataset.act](b)).catch(() => {}); });
-document.addEventListener('input', (e) => { if (e.target.dataset.draft) S.drafts[e.target.dataset.draft] = e.target.value; });
+document.addEventListener('input', (e) => {
+  if (!e.target.dataset.draft) return;
+  S.drafts[e.target.dataset.draft] = e.target.value;
+  if (e.target.dataset.draft === 'search' && !e.isComposing && !S.composing) renderBoard();
+});
+// IME guard: while a composition runs, the focused area is not repainted (see paint).
+const keepDraft = (el) => { if (el && el.dataset && el.dataset.draft) S.drafts[el.dataset.draft] = el.value; };
+const flushRender = () => { if (!S.pendingRender) return false; S.pendingRender = false; render(); return true; };
+document.addEventListener('compositionstart', () => { S.composing = true; });
+document.addEventListener('compositionend', (e) => {
+  S.composing = false; keepDraft(e.target);
+  if (!flushRender() && e.target.dataset?.draft === 'search') renderBoard();
+});
+// A composition can end without compositionend when the focus leaves.
+const endComposition = (el) => { if (!S.composing) return; S.composing = false; keepDraft(el); flushRender(); };
+document.addEventListener('focusout', (e) => endComposition(e.target));
+window.addEventListener('blur', () => endComposition(document.activeElement));
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#modal').open && S.task) acts.close();
   if (e.key === 'j' && (e.metaKey || e.ctrlKey) && S.project) { e.preventDefault(); return void acts.chat(); }

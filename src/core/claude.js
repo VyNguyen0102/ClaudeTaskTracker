@@ -6,19 +6,20 @@ const { killTree } = require('./exec');
 const { SYSTEM, SYSTEM_CHAT } = require('./prompts');
 const { TOOLS } = require('./mcp');
 
-function buildArgs({ session, configFile, model, allowed, addDir }) {
+function buildArgs({ session, configFile, model, allowed, addDirs = [] }) {
   const tools = TOOLS.filter((t) => t.kinds.includes(session.kind)).map((t) => `mcp__tracker__${t.name}`);
   const a = ['-p', '--output-format', 'stream-json', '--verbose',
     '--mcp-config', configFile, '--strict-mcp-config', '--append-system-prompt', session.kind === 'chat' ? SYSTEM_CHAT : SYSTEM, '--max-turns', '250'];
   if (session.started) a.push('--resume', session.claude_id); else a.push('--session-id', session.claude_id);
   if (model) a.push('--model', model);
+  if (addDirs.length) a.push('--add-dir', ...addDirs);
   if (session.kind === 'chat') {
     const bash = ['git status', 'git diff', 'git log', 'git show', ...allowed].flatMap((c) => [`Bash(${c})`, `Bash(${c} *)`]);
     a.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__tracker__approve', '--allowedTools', ...tools, 'Read', 'Grep', 'Glob', ...bash, '--disallowedTools', 'AskUserQuestion');
   } else if (session.kind === 'execute') {
     const bash = ['git status', 'git diff', 'git log', 'git show', 'git add', 'git commit', 'git fetch origin', 'git merge', ...allowed]
       .flatMap((c) => [`Bash(${c})`, `Bash(${c} *)`]);
-    a.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__tracker__approve', '--add-dir', addDir,
+    a.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__tracker__approve',
       '--allowedTools', ...tools, 'Read', 'Grep', 'Glob', ...bash,
       '--disallowedTools', 'Bash(git push)', 'Bash(git push *)', 'Bash(gh *)', 'AskUserQuestion');
   } else {
@@ -29,12 +30,12 @@ function buildArgs({ session, configFile, model, allowed, addDir }) {
 }
 
 let seq = 0;
-function launch({ bin, session, prompt, cwd, env, port, dir, model, allowed, addDir, onStarted, onLine, onExit }) {
+function launch({ bin, session, prompt, cwd, env, port, dir, model, allowed, addDirs, onStarted, onLine, onExit }) {
   fs.mkdirSync(dir, { recursive: true });
   const configFile = path.join(dir, `mcp-${session.id}-${Date.now()}-${++seq}.json`);
   fs.writeFileSync(configFile, JSON.stringify({ mcpServers: { tracker: {
     type: 'http', url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${session.token}` }, timeout: 86400000 } } }), { mode: 0o600 });
-  const child = spawn(bin, buildArgs({ session, configFile, model, allowed, addDir }), {
+  const child = spawn(bin, buildArgs({ session, configFile, model, allowed, addDirs }), {
     cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...env, MCP_TOOL_TIMEOUT: '86400000', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '86400000', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '86400000' },
   });

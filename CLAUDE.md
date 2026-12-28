@@ -55,4 +55,5 @@ The full behaviour is in `docs/SPEC.md`. Keep it in step with the code.
 
 - The user should mostly click. Every question has 2 to 4 options, one marked as suggested, with a reason.
 - Anything the user must do has a button in the app. Never send them to a terminal.
+- Images can be added wherever the user writes a longer text: picked, pasted or dropped.
 - Errors say what happened and what to do next, and stay on screen until dismissed.

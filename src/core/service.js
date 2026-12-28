@@ -83,14 +83,42 @@ class Tracker extends EventEmitter {
   }
   removeProject(id) {
     if (this.db.get(`SELECT 1 FROM sessions WHERE project_id=? AND status='running'`, id)) throw new Error('Pause the project and wait for the running session to end before removing it');
-    this.db.run('DELETE FROM projects WHERE id=?', id); this.changed();
+    this.db.run('DELETE FROM projects WHERE id=?', id); fs.rmSync(path.join(this.dataDir, 'attachments', String(id)), { recursive: true, force: true }); this.changed();
   }
+  // ---------- Images ----------
+  attachDir(projectId) { const d = path.join(this.dataDir, 'attachments', String(projectId)); fs.mkdirSync(d, { recursive: true }); return d; }
+  addImage(projectId, name, bytes) {
+    this.project(projectId); const b = Buffer.from(bytes);
+    const ext = b[0] === 0x89 && b[1] === 0x50 ? 'png' : b[0] === 0xff && b[1] === 0xd8 ? 'jpg' : b.subarray(0, 4).toString() === 'GIF8' ? 'gif' : b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? 'webp' : null;
+    if (!ext) throw new Error(`${String(name || 'This file').slice(0, 80)} is not a PNG, JPG, GIF or WebP image`);
+    if (b.length > 2e7) throw new Error('Images can be up to 20 MB');
+    const file = path.join(this.attachDir(projectId), `${crypto.randomUUID()}.${ext}`); fs.writeFileSync(file, b, { mode: 0o600 });
+    return this.db.insert('attachments', { project_id: projectId, name: String(name || `image.${ext}`).slice(0, 120), path: file, created_at: now() });
+  }
+  removeImage(id) { const a = this.db.get('SELECT * FROM attachments WHERE id=? AND used=0', id); if (a) { fs.rmSync(a.path, { force: true }); this.db.run('DELETE FROM attachments WHERE id=?', id); } }
+  attachment(id) {
+    const a = this.db.get('SELECT * FROM attachments WHERE id=?', id); if (!a) throw new Error('Image not found');
+    const ext = path.extname(a.path).slice(1); return `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${fs.readFileSync(a.path).toString('base64')}`;
+  }
+  useImages(projectId, ids = []) {
+    ids = [...new Set((ids || []).map(Number))]; if (ids.length > 10) throw new Error('Send up to 10 images at a time');
+    for (const id of ids) if (!this.db.get('SELECT 1 FROM attachments WHERE id=? AND project_id=?', id, projectId)) throw new Error('An image is missing, add it again');
+    for (const id of ids) this.db.update('attachments', id, { used: 1 });
+    return ids;
+  }
+  withImages(text, ids) {
+    const files = ids.map((id) => this.db.get('SELECT path FROM attachments WHERE id=?', id)).filter(Boolean).map((a) => `- ${a.path}`);
+    return files.length ? `${text}\n\nThe user attached ${files.length === 1 ? 'an image' : `${files.length} images`}. Open with the Read tool before you continue:\n${files.join('\n')}`.trim() : text;
+  }
+  requestText(id) { const r = this.db.get('SELECT content,images FROM requirements WHERE id=?', id); return this.withImages(r.content, JSON.parse(r.images)); }
+
   // ---------- User actions ----------
-  addRequirement(projectId, content) {
-    if (!content || !content.trim()) throw new Error('Enter a request');
+  addRequirement(projectId, content, images) {
+    content = String(content || '').trim() || (images && images.length ? 'See the attached images.' : '');
+    if (!content) throw new Error('Enter a request');
     const p = this.project(projectId);
-    const id = this.db.insert('requirements', { project_id: projectId, content: content.trim(), created_at: now() });
-    this.newSession('interview', { project_id: projectId, requirement_id: id }, P.interview(content.trim(), p.allowed));
+    const id = this.db.insert('requirements', { project_id: projectId, content, images: JSON.stringify(this.useImages(projectId, images)), created_at: now() });
+    this.newSession('interview', { project_id: projectId, requirement_id: id }, P.interview(this.requestText(id), p.allowed));
     this.changed(); this.pump(); return id;
   }
   answer(id, text) {
@@ -121,17 +149,18 @@ class Tracker extends EventEmitter {
   answerSuggested(projectId) {
     for (const q of this.db.all("SELECT id,recommended FROM questions WHERE project_id=? AND status='open' AND kind IN('question','override') AND recommended IS NOT NULL ORDER BY id", projectId)) this.answer(q.id, q.recommended);
   }
-  changeTask(id, text) {
+  changeTask(id, text, images) {
     const t = this.task(id); text = String(text || '').trim();
     if (!text) throw new Error('Describe the change');
     if (t.col === 'done') throw new Error('This task is Done. Create a new request instead.');
     if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
-    if (t.col === 'finished') return this.reject(id, 'change', text);
+    if (t.col === 'finished') return this.reject(id, 'change', text, images);
+    const full = this.withImages(text, this.useImages(t.project_id, images));
     if (t.col === 'doing') {
       for (const s of this.db.all(`SELECT id FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, id)) { this.db.update('sessions', s.id, { status: 'error' }); const p = this.procs.get(s.id); if (p) p.kill(); }
-      this.cancelPermissions(id); this.setTask(id, { error: null }); this.toTodo(t, text, 'You');
+      this.cancelPermissions(id); this.setTask(id, { error: null }); this.toTodo(t, full, 'You', text);
     } else {
-      this.setTask(id, { need_refine: [t.need_refine, `The user asked for this change:\n${text}`].filter(Boolean).join('\n\n'), review_rounds: 0, error: null });
+      this.setTask(id, { need_refine: [t.need_refine, `The user asked for this change:\n${full}`].filter(Boolean).join('\n\n'), review_rounds: 0, error: null });
       // The change replaces open questions about the old spec.
       this.db.run("UPDATE questions SET status='cancelled' WHERE task_id=? AND status='open'", id);
       for (const s of this.db.all("SELECT id FROM sessions WHERE task_id=? AND status='waiting'", id)) this.db.update('sessions', s.id, { status: 'done' });
@@ -143,12 +172,12 @@ class Tracker extends EventEmitter {
   // ---------- Chat ----------
   chat(projectId) {
     const s = this.db.get("SELECT * FROM sessions WHERE project_id=? AND kind='chat' AND status<>'done' ORDER BY id DESC LIMIT 1", projectId);
-    return { running: !!(s && this.procs.has(s.id)), messages: this.db.all('SELECT * FROM (SELECT id,role,text,created_at FROM chat_messages WHERE project_id=? ORDER BY id DESC LIMIT 300) ORDER BY id', projectId) };
+    return { running: !!(s && this.procs.has(s.id)), messages: this.db.all('SELECT * FROM (SELECT id,role,text,images,created_at FROM chat_messages WHERE project_id=? ORDER BY id DESC LIMIT 300) ORDER BY id', projectId).map((m) => ({ ...m, images: JSON.parse(m.images) })) };
   }
-  say(projectId, role, text, delivered = 1) { this.db.insert('chat_messages', { project_id: projectId, role, text, delivered, created_at: now() }); this.changed(); }
-  sendChat(projectId, text) {
-    text = String(text || '').trim(); if (!text) throw new Error('Type a message');
-    this.project(projectId); this.say(projectId, 'user', text, 0); this.runChat(projectId);
+  say(projectId, role, text, delivered = 1, images = []) { this.db.insert('chat_messages', { project_id: projectId, role, text, images: JSON.stringify(images), delivered, created_at: now() }); this.changed(); }
+  sendChat(projectId, text, images) {
+    text = String(text || '').trim(); if (!text && !(images && images.length)) throw new Error('Type a message');
+    this.project(projectId); this.say(projectId, 'user', text, 0, this.useImages(projectId, images)); this.runChat(projectId);
   }
   runChat(projectId) {
     let s = this.db.get("SELECT * FROM sessions WHERE project_id=? AND kind='chat' AND status<>'done' ORDER BY id DESC LIMIT 1", projectId);
@@ -157,7 +186,7 @@ class Tracker extends EventEmitter {
     if (!msgs.length) return;
     if (!s) s = this.db.get('SELECT * FROM sessions WHERE id=?', this.newSession('chat', { project_id: projectId }, ''));
     for (const m of msgs) this.db.update('chat_messages', m.id, { delivered: 1 });
-    this.launch({ ...s, prompt: msgs.map((m) => m.text).join('\n\n') }, this.project(projectId));
+    this.launch({ ...s, prompt: msgs.map((m) => this.withImages(m.text, JSON.parse(m.images))).join('\n\n') }, this.project(projectId));
   }
   stopChat(projectId) { const s = this.db.get("SELECT id FROM sessions WHERE project_id=? AND kind='chat' AND status='running'", projectId); const p = s && this.procs.get(s.id); if (p) { this.db.update('sessions', s.id, { status: 'idle' }); p.kill(); this.say(projectId, 'info', 'Stopped'); } }
   clearChat(projectId) { this.stopChat(projectId); this.db.run("UPDATE sessions SET status='done' WHERE project_id=? AND kind='chat'", projectId); this.db.run('DELETE FROM chat_messages WHERE project_id=?', projectId); this.changed(); }
@@ -197,7 +226,7 @@ class Tracker extends EventEmitter {
     if (s && s.status === 'error' && requirementId && !this.db.get('SELECT 1 FROM questions WHERE session_id=?', s.id)) {
       const q = this.db.get('SELECT * FROM requirements WHERE id=?', requirementId);
       this.db.update('sessions', s.id, { status: 'done' });
-      this.newSession('interview', { project_id: q.project_id, requirement_id: q.id }, P.interview(q.content, this.project(q.project_id).allowed));
+      this.newSession('interview', { project_id: q.project_id, requirement_id: q.id }, P.interview(this.requestText(q.id), this.project(q.project_id).allowed));
     } else if (s && s.status === 'error') this.db.update('sessions', s.id, { status: 'queued', nudges: 0, error: null });
     this.changed(); this.pump();
   }
@@ -234,16 +263,17 @@ class Tracker extends EventEmitter {
       await this.git(p.folder, ['push', 'origin', '--delete', t.branch], 60000);
     });
   }
-  reject(id, kind, reason) {
+  reject(id, kind, reason, images) {
     const t = this.task(id);
     if (t.col !== 'finished') throw new Error('The task is not in Finished');
     if (this.busy.has(id)) throw new Error('The task is being processed');
     reason = String(reason || '').trim(); if (!reason) throw new Error('Enter a reason');
-    if (kind === 'change') this.toTodo(t, reason, 'You');
+    const full = this.withImages(reason, this.useImages(t.project_id, images));
+    if (kind === 'change') this.toTodo(t, full, 'You', reason);
     else {
       this.setTask(id, { col: 'doing', fail_count: 0, merge_error: null });
       this.log(id, 'You', `Not accepted: ${reason}`);
-      this.resumeExecute(t, `The user did not accept the work because it does not meet the requirement:\n${reason}\n\nFix the code and related tests, commit, open_pr, run_test_cases, then request_finish.`);
+      this.resumeExecute(t, `The user did not accept the work because it does not meet the requirement:\n${full}\n\nFix the code and related tests, commit, open_pr, run_test_cases, then request_finish.`);
     }
     this.changed(); this.pump();
   }
@@ -263,9 +293,9 @@ class Tracker extends EventEmitter {
     if (s) this.db.update('sessions', s.id, { status: 'queued', prompt, nudges: 0, error: null });
     else this.newSession('execute', { project_id: t.project_id, requirement_id: t.requirement_id, task_id: t.id }, prompt);
   }
-  toTodo(t, reason, actor) {
+  toTodo(t, reason, actor, short = reason) {
     this.setTask(t.id, { col: 'todo', need_refine: reason, review_rounds: 0, review_version: 0, summary: null, merge_error: null, fail_count: 0 });
-    this.log(t.id, actor, `Back to Todo: ${reason}`);
+    this.log(t.id, actor, `Back to Todo: ${short}`);
   }
   async pump() {
     if (this.closed) return;
@@ -291,7 +321,7 @@ class Tracker extends EventEmitter {
         if (this.db.get(`SELECT 1 FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, t.id) || this.openQ(t)) continue;
         if (t.need_refine) {
           const qs = this.takeAnswers('task_id=? AND session_id IS NULL', t.id);
-          this.newSession('refine', ids, P.refine(t, this.spec(t), t.need_refine, qs, p.allowed));
+          this.newSession('refine', ids, P.refine(t, this.spec(t), t.need_refine, qs, p.allowed, this.requestText(t.requirement_id)));
           this.setTask(t.id, { need_refine: null }); this.again = true; continue;
         }
         const g = this.gates(t)[1], failed = g.filter((x) => !x.ok).map((x) => x.id);
@@ -300,7 +330,7 @@ class Tracker extends EventEmitter {
           this.again = true; continue;
         }
         if (failed.includes('G1-6')) {
-          const req = this.db.get('SELECT content FROM requirements WHERE id=?', t.requirement_id).content;
+          const req = this.requestText(t.requirement_id);
           const others = this.db.all('SELECT * FROM tasks WHERE requirement_id=? AND id<>?', t.requirement_id, t.id).map((o) => `- ${o.key} ${o.title}: ${this.spec(o).description}`).join('\n');
           this.newSession('review', ids, P.review(t, this.spec(t), req, others, t.review_rounds ? this.db.all("SELECT text FROM events WHERE task_id=? AND actor='Review' ORDER BY id DESC LIMIT ?", t.id, Math.min(t.review_rounds, 2)).map((e) => e.text).join('\n') : '')); this.again = true; continue;
         }
@@ -351,7 +381,7 @@ class Tracker extends EventEmitter {
       this.setTask(t.id, { col: 'doing', branch, worktree, fail_count: 0 });
       this.log(t.id, 'App', `Gate 1 passed, locked spec v${t.spec_version} and started`);
       const old = this.db.get("SELECT 1 FROM sessions WHERE task_id=? AND kind='execute'", t.id);
-      this.resumeExecute(t, old ? P.revised(t, this.spec(t)) : P.execute(t, this.spec(t), branch, p.main_branch, this.inbox(t), p.allowed));
+      this.resumeExecute(t, old ? P.revised(t, this.spec(t)) : P.execute(t, this.spec(t), branch, p.main_branch, this.inbox(t), p.allowed, this.requestText(t.requirement_id)));
     } catch (e) { this.setTask(t.id, { error: e.message }); this.log(t.id, 'App', e.message); }
   }
   inbox(t) { return path.join(this.dataDir, 'inbox', t.key); }
@@ -363,7 +393,7 @@ class Tracker extends EventEmitter {
     let h;
     try {
       h = launch({ bin: this.claudeBin, session: s, prompt: s.prompt, env: this.env, port: this.mcp.port, dir: path.join(this.dataDir, 'sessions'), model: p.model, allowed: p.allowed,
-        cwd: s.kind === 'execute' ? t.worktree : p.folder, addDir: t ? this.inbox(t) : undefined,
+        cwd: s.kind === 'execute' ? t.worktree : p.folder, addDirs: [this.attachDir(p.id), ...(s.kind === 'execute' ? [this.inbox(t)] : [])],
         onStarted: (cid) => { if (!this.closed) this.db.update('sessions', s.id, { started: 1, claude_id: cid || s.claude_id }); },
         onLine: line, onExit: (err, moved) => { this.procs.delete(s.id); if (!this.closed) this.onExit(s.id, err, moved); } });
     } catch (e) { return this.fail(this.db.get('SELECT * FROM sessions WHERE id=?', s.id), e.message); }
@@ -417,7 +447,7 @@ class Tracker extends EventEmitter {
   }
   tool_get_context(s, a, t) {
     const answered = this.db.all("SELECT content,answer FROM questions WHERE requirement_id=? AND kind='question' AND status='answered'", s.requirement_id);
-    const out = { requirement: this.db.get('SELECT content FROM requirements WHERE id=?', s.requirement_id).content, answered,
+    const out = { requirement: this.requestText(s.requirement_id), answered,
       allowedCommands: this.project(s.project_id).allowed,
       tasks: this.db.all('SELECT key,title,col FROM tasks WHERE requirement_id=?', s.requirement_id) };
     if (t) Object.assign(out, { task: { key: t.key, title: t.title, column: t.col, specVersion: t.spec_version, spec: this.spec(t) }, missing: missing(this.gates(t)[t.col === 'todo' ? 1 : 2]),
@@ -678,7 +708,7 @@ class Tracker extends EventEmitter {
       projects: this.db.all('SELECT * FROM projects ORDER BY name').map((p) => ({ ...p, allowed: JSON.parse(p.allowed_commands), questions: questions.filter((q) => q.project_id === p.id).length + this.db.get("SELECT COUNT(*) n FROM tasks WHERE project_id=? AND col='finished'", p.id).n })),
       questions,
       approvals: this.db.all("SELECT t.*,p.name project FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.col='finished' ORDER BY t.id").map((t) => { const spec = this.spec(t), g = this.gates(t)[3]; return { id: t.id, project_id: t.project_id, project: t.project, key: t.key, title: t.title, summary: t.summary, tcs: spec.testCases.length, passed: this.runs(t).filter((r) => r.passed && r.tc_id !== REGRESSION).length, ready: passed(g), missing: missing(g), busy: this.busy.has(t.id), error: t.merge_error, pr: JSON.parse(t.pr || 'null') }; }),
-      requirements: this.db.all("SELECT * FROM requirements WHERE project_id=? AND status<>'planned' ORDER BY id", projectId ?? 0),
+      requirements: this.db.all("SELECT * FROM requirements WHERE project_id=? AND status<>'planned' ORDER BY id", projectId ?? 0).map((q) => ({ ...q, images: JSON.parse(q.images) })),
       tasks: this.db.all('SELECT * FROM tasks WHERE project_id=? ORDER BY id', projectId ?? 0).map((t) => {
         const spec = this.spec(t), runs = this.runs(t).filter((r) => r.tc_id !== REGRESSION), pr = JSON.parse(t.pr || 'null');
         const g = this.gates(t)[{ todo: 1, doing: 2, finished: 3 }[t.col]] || [];
@@ -691,7 +721,7 @@ class Tracker extends EventEmitter {
     const t = this.task(id);
     const s = this.db.all('SELECT id FROM sessions WHERE task_id=? ORDER BY id', id);
     return { ...t, authError: /^Claude Code is not signed in/.test(t.error || ''), pr: JSON.parse(t.pr || 'null'), label: this.label(t), spec: this.spec(t), gates: this.gates(t), runs: this.runs(t), deps: this.deps(t),
-      requirement: this.db.get('SELECT content FROM requirements WHERE id=?', t.requirement_id).content, regression: REGRESSION,
+      requirement: this.db.get('SELECT content FROM requirements WHERE id=?', t.requirement_id).content, requirementImages: JSON.parse(this.db.get('SELECT images FROM requirements WHERE id=?', t.requirement_id).images), regression: REGRESSION,
       events: this.db.all('SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 200', id), activity: s.flatMap((x) => this.logs.get(x.id) || []).slice(-120),
       busy: this.busy.has(id), active: !!this.db.get(`SELECT 1 FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, id) };
   }

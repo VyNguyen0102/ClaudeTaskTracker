@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLS = [['todo', 'Todo'], ['doing', 'Doing'], ['finished', 'Finished'], ['done', 'Done']];
-const S = { view: 'board', project: null, data: null, task: null, detail: null, tab: 'req', drafts: {}, images: {}, checks: {} };
+const S = { view: 'board', project: null, data: null, task: null, detail: null, tab: 'req', drafts: {}, images: {}, checks: {}, att: {}, thumbs: {} };
 if (api.mac) document.body.classList.add('mac');
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', suppressErrorRendering: true });
 
@@ -40,7 +40,13 @@ async function refresh() {
   if (S.chatOpen && S.project) S.chat = await call('chat', S.project);
   render();
 }
+// When the last item in "Needs you" is handled, go back to the project it belonged to.
+function leaveEmptyInbox() {
+  const now = needs(); if (S.view === 'inbox' && S.needed > 0 && now === 0) { S.view = 'board'; const id = S.lastProject; if (id && id !== S.project && S.data.projects.some((p) => p.id === id)) { S.project = id; S.needed = 0; refresh(); return true; } }
+  S.needed = now; return false;
+}
 function render() {
+  if (leaveEmptyInbox()) return;
   // The search query belongs to one project: every way of switching projects ends here.
   if (S.searchProject !== S.project) { delete S.drafts.search; S.searchProject = S.project; }
   renderSide(); S.view === 'inbox' ? renderInbox() : renderBoard(); renderDrawer(); renderChat(); loginModal(); if (S.project && S.checked !== S.project) { S.checked = S.project; check(); } }
@@ -107,7 +113,7 @@ function renderBoard() {
   if (!p) return paint($('#main'), `<div class="center"><h2>Add your first project</h2><p>Choose a folder. Claude works inside it, and the app helps you connect it to GitHub.</p><button class="primary" data-act="add-project">Choose folder</button></div>`);
   const reqs = S.data.requirements.map((r) => {
     const n = S.data.questions.filter((q) => q.requirement_id === r.id).length;
-    return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div><div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>${S.data.questions.filter((q) => q.requirement_id === r.id && !q.task_id).slice(0, 1).map(inline).join('')}` : '<span class="chip run">Interviewing</span></div>'}</div>`;
+    return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div>${attHtml(r.images)}<div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>${S.data.questions.filter((q) => q.requirement_id === r.id && !q.task_id).slice(0, 1).map(inline).join('')}` : '<span class="chip run">Interviewing</span></div>'}</div>`;
   }).join('');
   const q = S.drafts.search ?? '', filtering = q.trim() !== '';
   paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<input type="search" aria-label="Search tasks" placeholder="Search by key or title" data-draft="search" autocomplete="off" spellcheck="false"><button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}<button class="primary" data-act="new-req">New request</button></div>
@@ -144,7 +150,7 @@ function tabBody(d) {
   if (S.tab === 'req') {
     const n = { todo: 1, doing: 2, finished: 3 }[d.col];
     return `${n ? `<h3>${['', 'Needed to enter Doing', 'Needed to enter Finished', 'Needed to enter Done'][n]}</h3><div class="box">${gateHtml(d.gates[n])}</div>` : ''}
-    <h3>Description</h3><div class="pre">${h(s.description)}</div>${d.summary ? `<h3>Change summary</h3><div class="pre">${h(d.summary)}</div>` : ''}<h3>Original request</h3><div class="pre lbl">${h(d.requirement)}</div>`;
+    <h3>Description</h3><div class="pre">${h(s.description)}</div>${d.summary ? `<h3>Change summary</h3><div class="pre">${h(d.summary)}</div>` : ''}<h3>Original request</h3><div class="pre lbl">${h(d.requirement)}</div>${attHtml(d.requirementImages)}`;
   }
   if (S.tab === 'ac') return s.criteria.map((a) => `<h3>${h(a.id)}</h3><div class="box"><p><span class="lbl">Given</span> ${h(a.given)}</p><p><span class="lbl">When</span> ${h(a.when)}</p><p><span class="lbl">Then</span> ${h(a.then)}</p></div>${s.testCases.filter((t) => t.criteria.includes(a.id)).map((t) => `<div class="box"><b>${h(t.id)} ${h(t.title)}</b><p><span class="lbl">Precondition:</span> ${h(t.precondition)}</p><p class="pre"><span class="lbl">Steps:</span> ${h(t.steps)}</p><p><span class="lbl">Expected:</span> ${h(t.expected)}</p>${t.manualReason ? `<p><span class="lbl">Cannot be automated:</span> ${h(t.manualReason)}</p>` : `<pre>${h(t.command)}</pre>`}</div>`).join('')}`).join('');
   if (S.tab === 'flow') return `<p>${s.workflow.needed ? '' : 'This task does not need a workflow. '}${h(s.workflow.reason)}</p>${s.workflow.needed ? '<div id="flow"></div>' : ''}`;
@@ -165,6 +171,7 @@ async function renderDrawer() {
   ${d.error || d.merge_error ? `<div class="box bad pre">${h(d.error || d.merge_error)}</div>` : ''}<div class="tabs">${[['req', 'Overview'], ['ac', 'Criteria and tests'], ['flow', 'Workflow'], ['proof', 'Evidence'], ['log', 'Log']].map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${n}</button>`).join('')}</div></div>
   <div class="db" data-scroll="d-${d.id}-${S.tab}">${S.data.questions.filter((q) => q.task_id === d.id).map(question).join('')}${tabBody(d)}</div>`);
   if (!changed) return;
+  loadThumbs(el);
   for (const i of el.querySelectorAll('img[data-img]')) if (!i.src) api.call('image', +i.dataset.img).then((u) => { S.images[i.dataset.img] = u; i.src = u; }, (e) => { i.parentElement.textContent = e.message; });
   if ($('#flow')) try { const r = await mermaid.render('m' + Date.now(), d.spec.workflow.mermaid); if ($('#flow')) $('#flow').innerHTML = r.svg; } catch (e) { if ($('#flow')) $('#flow').textContent = e.message; }
 }
@@ -177,19 +184,40 @@ function renderChat() {
   const p = S.data.projects.find((x) => x.id === S.project), perms = S.data.questions.filter((q) => q.kind === 'permission' && !q.task_id && q.project_id === S.project);
   const out = []; let tools = [];
   const flush = (live) => { if (tools.length) out.push(live ? `<div class="tool">${h(tools[tools.length - 1])}</div>` : `<details class="tool"><summary>${n(tools.length, 'step')}</summary>${tools.map((x) => `<div>${h(x)}</div>`).join('')}</details>`); tools = []; };
-  for (const m of c.messages) { if (m.role === 'tool') { tools.push(m.text); continue; } flush(); out.push(`<div class="msg ${h(m.role)}">${m.role === 'assistant' ? rich(m.text) : `<span class="pre">${h(m.text)}</span>`}${m.role === 'error' && /not signed in/.test(m.text) ? '<div><button class="primary" data-act="login-claude">Sign in</button></div>' : ''}</div>`); }
+  for (const m of c.messages) { if (m.role === 'tool') { tools.push(m.text); continue; } flush(); out.push(`<div class="msg ${h(m.role)}">${m.role === 'assistant' ? rich(m.text) : `${attHtml(m.images)}<span class="pre">${h(m.text)}</span>`}${m.role === 'error' && /not signed in/.test(m.text) ? '<div><button class="primary" data-act="login-claude">Sign in</button></div>' : ''}</div>`); }
   flush(c.running);
   const list = $('.msgs', el), pin = S.chatPin || !list || list.scrollHeight - list.scrollTop - list.clientHeight < 60; S.chatPin = false;
   const changed = paint(el, `<div class="ch"><b class="grow">Chat</b><span class="lbl">${h(p.name)}</span><button class="plain" data-act="chat-clear" ${c.messages.length ? '' : 'disabled'}>New chat</button><button class="plain" data-act="chat" aria-label="Close chat">✕</button></div>
   <div class="msgs" data-scroll="chat${S.project}">${out.join('') || '<div class="empty">Ask Claude for anything the app has no button for, such as "show me what changed today" or "fix the typo in the README".</div>'}${perms.map(question).join('')}${c.running && !perms.length ? '<div class="tool">Working</div>' : ''}</div>
-  <div class="cf"><textarea data-draft="chat${S.project}" rows="3" aria-label="Message" placeholder="Message Claude"></textarea><div class="row"><span class="hint grow">Enter to send</span>${c.running ? '<button data-act="chat-stop">Stop</button>' : ''}<button class="primary" data-act="chat-send">Send</button></div></div>`);
+  <div class="cf">${attBox('chat' + S.project)}<textarea data-draft="chat${S.project}" rows="3" aria-label="Message" placeholder="Message Claude, or drop images here"></textarea><div class="row">${addBtn('chat' + S.project)}<span class="grow"></span>${c.running ? '<button data-act="chat-stop">Stop</button>' : ''}<button class="primary" data-act="chat-send">Send</button></div></div>`);
+  if (changed) loadThumbs(el);
   if (changed && pin) { const n = $('.msgs', el); n.scrollTop = n.scrollHeight; }
 }
-function modal(html, wide) { const m = $('#modal'); m.className = wide ? 'wide' : ''; m.innerHTML = html; m._html = null; if (!m.open) m.showModal(); $('textarea,input', m)?.focus(); }
+// ---------- Images in chat and requests ----------
+// S.att[key] holds images waiting to be sent, S.thumbs caches their pictures.
+const attHtml = (ids, key) => (ids && ids.length ? `<div class="atts">${ids.map((i) => `<span class="att"><button data-act="view-att" data-id="${i}" aria-label="View image"><img data-att="${i}" alt="" ${S.thumbs[i] ? `src="${S.thumbs[i]}"` : ''}></button>${key ? `<button class="x" data-act="drop-att" data-id="${i}" data-key="${h(key)}" aria-label="Remove image">✕</button>` : ''}</span>`).join('')}</div>` : '');
+const attBox = (key) => `<div class="attbox" data-atts="${h(key)}">${attHtml(S.att[key], key)}</div>`;
+const addBtn = (key) => `<button data-act="pick-att" data-key="${h(key)}">Add image</button>`;
+function loadThumbs(el) { for (const i of el.querySelectorAll('img[data-att]')) if (!i.getAttribute('src')) api.call('attachment', +i.dataset.att).then((u) => { S.thumbs[i.dataset.att] = u; i.src = u; }, () => { i.closest('.att').remove(); }); }
+function showAtts(key) { document.querySelectorAll(`[data-atts="${CSS.escape(key)}"]`).forEach((b) => { b.innerHTML = attHtml(S.att[key], key); loadThumbs(b); }); const c = $('#chat'); c._html = null; }
+async function attach(key, files) {
+  const pid = S.project; if (!pid) return toast('Choose a project first', true);
+  for (const f of files) {
+    if ((S.att[key] || []).length >= 10) return toast('Send up to 10 images at a time', true);
+    if (f.size > 2e7) { toast('Images can be up to 20 MB', true); continue; }
+    try { const id = await call('addImage', pid, f.name, new Uint8Array(await f.arrayBuffer())); (S.att[key] ||= []).push(id); showAtts(key); } catch { /* shown as a toast */ }
+  }
+}
+const takeAtts = (key) => { const l = S.att[key] || []; delete S.att[key]; return l; };
+// Where dropped or pasted images go: the open dialog, else the chat, else a new request.
+const attTarget = (el) => { const m = $('#modal'), k = m.open ? $('[data-atts]', m)?.dataset.atts : null; return m.open ? k : el?.closest?.('#chat') ? 'chat' + S.project : 'req' + S.project; };
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+function modal(html, wide) { const m = $('#modal'); m.className = wide ? 'wide' : ''; m.innerHTML = html; m._html = null; loadThumbs(m); if (!m.open) m.showModal(); $('textarea,input', m)?.focus(); }
 const closeModal = () => $('#modal').close();
 function openTask(id, tab) { S.task = id; S.detail = null; S.tab = tab || 'req'; refresh(); }
 const project = () => S.data.projects.find((p) => p.id === S.project);
 
+const noteProject = (b) => { const id = +b.dataset.id, x = b.dataset.act === 'accept' ? S.data.approvals.find((a) => a.id === id) : S.data.questions.find((q) => q.id === id); if (x) S.lastProject = x.project_id; };
 async function startLogin(kind) { S.loginOpen = true; delete S.drafts.login; try { await call('startLogin', kind); } catch (e) { S.loginOpen = false; throw e; } await refresh(); }
 
 const acts = {
@@ -203,22 +231,25 @@ const acts = {
   hold: (b) => call('hold', +b.dataset.id, !!b.dataset.on), stop: (b) => call('stopTask', +b.dataset.id),
   retry: (b) => call('retry', { taskId: +b.dataset.id }), 'retry-req': (b) => call('retry', { requirementId: +b.dataset.id }),
   confirm: (b) => call('confirmRun', +b.dataset.id, b.checked), pr: (b) => call('openUrl', b.dataset.id),
-  async accept(b) { b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
-  answer: (b) => call('answer', +b.dataset.id, b.dataset.value),
-  async send(b) { const k = 'q' + b.dataset.id; await call('answer', +b.dataset.id, S.drafts[k] || ''); delete S.drafts[k]; },
+  async accept(b) { noteProject(b); b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
+  answer: (b) => (noteProject(b), call('answer', +b.dataset.id, b.dataset.value)),
+  async send(b) { noteProject(b); const k = 'q' + b.dataset.id; await call('answer', +b.dataset.id, S.drafts[k] || ''); delete S.drafts[k]; },
   image: async (b) => modal(`<img src="${S.images[b.dataset.id] || await call('image', +b.dataset.id)}" alt="Test evidence"><div class="end"><button data-act="cancel">Close</button></div>`, true),
+  'pick-att'(b) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/gif,image/webp'; i.multiple = true; i.onchange = () => attach(b.dataset.key, [...i.files]); i.click(); },
+  'drop-att'(b) { const k = b.dataset.key, id = +b.dataset.id; S.att[k] = (S.att[k] || []).filter((x) => x !== id); showAtts(k); return call('removeImage', id); },
+  async 'view-att'(b) { const u = S.thumbs[b.dataset.id] || await call('attachment', +b.dataset.id); const m = $('#modal'); if (m.open) { const w = document.createElement('dialog'); w.className = 'wide'; w.innerHTML = `<img src="${u}" alt="Attached image">`; w.onclick = () => w.close(); w.onclose = () => w.remove(); document.body.append(w); return w.showModal(); } modal(`<img src="${u}" alt="Attached image"><div class="end"><button data-act="cancel">Close</button></div>`, true); },
   cancel: closeModal,
-  suggested: (b) => call('answerSuggested', +b.dataset.id),
-  change() { modal(`<h2>Request a change</h2><textarea id="chg" rows="5" aria-label="Change" placeholder="What should be different?"></textarea><p class="hint">Claude updates the spec, has it reviewed, then builds it.</p><div class="end"><button data-act="cancel">Cancel</button><button class="primary" data-act="do-change">Send</button></div>`); },
-  async 'do-change'() { await call('changeTask', S.task, $('#chg').value); closeModal(); },
+  suggested: (b) => { S.lastProject = +b.dataset.id; return call('answerSuggested', +b.dataset.id); },
+  change() { modal(`<h2>Request a change</h2><textarea id="chg" rows="5" aria-label="Change" placeholder="What should be different?"></textarea>${attBox('task' + S.task)}<p class="hint">Claude updates the spec, has it reviewed, then builds it. You can drop or paste images here.</p><div class="end">${addBtn('task' + S.task)}<span class="grow"></span><button data-act="cancel">Cancel</button><button class="primary" data-act="do-change">Send</button></div>`); },
+  async 'do-change'() { const k = 'task' + S.task; await call('changeTask', S.task, $('#chg').value, S.att[k] || []); takeAtts(k); closeModal(); },
   chat() { S.chatOpen = !S.chatOpen; refresh().then(() => S.chatOpen && $('#chat textarea')?.focus()); },
-  async 'chat-send'() { const t = S.drafts['chat' + S.project] || ''; await call('sendChat', S.project, t); delete S.drafts['chat' + S.project]; $('#chat')._html = null; S.chatPin = true; await refresh(); $('#chat textarea')?.focus(); },
+  async 'chat-send'() { const k = 'chat' + S.project; await call('sendChat', S.project, S.drafts[k] || '', S.att[k] || []); delete S.drafts[k]; takeAtts(k); $('#chat')._html = null; S.chatPin = true; await refresh(); $('#chat textarea')?.focus(); },
   'chat-stop': () => call('stopChat', S.project),
   'chat-clear': () => call('clearChat', S.project),
-  'new-req'() { modal(`<h2>New request</h2><textarea data-draft="req" rows="9" aria-label="Overview" placeholder="Describe what you want. It does not have to be complete, Claude will ask."></textarea><div class="end"><button data-act="cancel">Cancel</button><button class="primary" data-act="save-req">Start interview</button></div>`); $('#modal textarea').value = S.drafts.req || ''; },
-  async 'save-req'() { await call('addRequirement', S.project, S.drafts.req || ''); delete S.drafts.req; closeModal(); },
-  reject() { modal(`<h2>Send back</h2><textarea id="why" aria-label="Reason" placeholder="What is not right?"></textarea><p class="hint">Choose "Does not meet the requirement" to have Claude fix it now. Choose "Change the requirement" to send the task back to Todo.</p><div class="end"><button data-act="cancel">Cancel</button><button data-act="do-reject" data-id="change">Change the requirement</button><button class="primary" data-act="do-reject" data-id="wrong">Does not meet the requirement</button></div>`); },
-  async 'do-reject'(b) { await call('reject', S.task, b.dataset.id, $('#why').value); closeModal(); },
+  'new-req'() { modal(`<h2>New request</h2><textarea data-draft="req" rows="9" aria-label="Request" placeholder="Describe what you want. It does not have to be complete, Claude will ask."></textarea>${attBox('req' + S.project)}<p class="hint">Drop or paste screenshots here.</p><div class="end">${addBtn('req' + S.project)}<span class="grow"></span><button data-act="cancel">Cancel</button><button class="primary" data-act="save-req">Start interview</button></div>`); $('#modal textarea').value = S.drafts.req || ''; },
+  async 'save-req'() { const k = 'req' + S.project; await call('addRequirement', S.project, S.drafts.req || '', S.att[k] || []); delete S.drafts.req; takeAtts(k); closeModal(); },
+  reject() { modal(`<h2>Send back</h2><textarea id="why" aria-label="Reason" placeholder="What is not right? You can drop or paste images here."></textarea>${attBox('task' + S.task)}<p class="hint">Choose "Does not meet the requirement" to have Claude fix it now. Choose "Change the requirement" to send the task back to Todo.</p><div class="end">${addBtn('task' + S.task)}<span class="grow"></span><button data-act="cancel">Cancel</button><button data-act="do-reject" data-id="change">Change the requirement</button><button class="primary" data-act="do-reject" data-id="wrong">Does not meet the requirement</button></div>`); },
+  async 'do-reject'(b) { const k = 'task' + S.task; await call('reject', S.task, b.dataset.id, $('#why').value, S.att[k] || []); takeAtts(k); closeModal(); },
   settings() {
     const p = project();
     modal(`<h2>Settings ${h(p.name)}</h2><div class="hint">${h(p.folder)}</div><div class="box" id="checks" style="margin-top:12px">${checksHtml(S.checks[p.id])}</div>
@@ -282,9 +313,24 @@ document.addEventListener('keydown', (e) => {
 // Dragging cannot skip a gate: it shows what is missing, or opens the approval view.
 let drag = null;
 document.addEventListener('dragstart', (e) => { const c = e.target.closest?.('.card[data-id]'); if (c) drag = +c.dataset.id; });
-document.addEventListener('dragover', (e) => { const c = e.target.closest('.col'); document.querySelectorAll('.over').forEach((x) => x !== c && x.classList.remove('over')); if (c && drag) { e.preventDefault(); c.classList.add('over'); } });
+document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = attTarget(e.target) ? 'copy' : 'none'; const zone = $('#modal').open ? $('#modal') : e.target.closest('#chat') || $('#main'); document.querySelectorAll('.filedrop').forEach((x) => x !== zone && x.classList.remove('filedrop')); zone.classList.add('filedrop'); });
+const endFileDrag = () => document.querySelectorAll('.filedrop').forEach((x) => x.classList.remove('filedrop'));
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) endFileDrag(); });
+document.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return; e.preventDefault(); endFileDrag();
+  const key = attTarget(e.target), files = [...e.dataTransfer.files]; if (!key || !files.length) return;
+  if (key.startsWith('req') && !$('#modal').open && S.project) acts['new-req']();
+  attach(key, files);
+});
+document.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/')); if (!files.length) return;
+  const key = $('#modal').open || e.target.closest?.('#chat') ? attTarget(e.target) : null; if (!key) return;
+  e.preventDefault(); attach(key, files);
+});
+document.addEventListener('dragover', (e) => { if (hasFiles(e)) return; const c = e.target.closest('.col'); document.querySelectorAll('.over').forEach((x) => x !== c && x.classList.remove('over')); if (c && drag) { e.preventDefault(); c.classList.add('over'); } });
 document.addEventListener('dragend', () => { drag = null; document.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
 document.addEventListener('drop', (e) => {
+  if (hasFiles(e)) return;
   const c = e.target.closest('.col'), t = S.data.tasks.find((x) => x.id === drag); drag = null; if (!c || !t || c.dataset.col === t.col) return; e.preventDefault();
   if (t.col === 'finished' && c.dataset.col === 'done') { openTask(t.id, 'proof'); return toast('Check the evidence, then click "Approve and merge"'); }
   toast(t.missing.length ? `Cannot move yet. Still missing:\n${t.missing.join('\n')}` : 'The app moves tasks on its own once they are ready.');

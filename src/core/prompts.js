@@ -42,7 +42,12 @@ ${content}
 3. Split the work into small tasks, each one PR that can be approved on its own, then call create_tasks ONCE with all of them. Use dependsOn when a task needs another task's code.
 
 ${SPEC_RULES(allowed)}`,
-  refine: (t, spec, reason, qs, allowed) => `The spec of the task below needs changes.
+  refine: (t, spec, reason, qs, allowed, request) => `The spec of the task below needs changes.
+
+The user's original request:
+<request>
+${request}
+</request>
 
 ${specText(t, spec)}
 
@@ -75,9 +80,14 @@ ${previous}
 - The workflow decision, and whether the diagram matches the ACs.
 
 Report only problems that could make the product wrong, not style. Report everything you find in this one review. Call submit_review exactly once: passed=true when there are no problems, otherwise list issues. Use type "question" only when the user must decide, with options and a recommendation; use "fix" when the spec writer can fix it.`,
-  execute: (t, spec, branch, main, evidenceInbox, allowed) => `Implement this task. You are in its own git worktree, on branch ${branch}, created from ${main}.
+  execute: (t, spec, branch, main, evidenceInbox, allowed, request) => `Implement this task. You are in its own git worktree, on branch ${branch}, created from ${main}.
 
 ${specText(t, spec)}
+
+The original request, for context (the spec decides):
+<request>
+${request}
+</request>
 
 The spec is locked. If you find it wrong or contradictory, call return_to_todo with the reason. Do not change the requirement yourself.
 

@@ -138,4 +138,4 @@ No tool moves a task to Done or merges.
 | Claude not signed in | Sign in button; stopped work retries after sign-in |
 | Push interrupted | Retried, then sent over HTTP/1.1 |
 | Claude stops early | Told what is missing, twice, then shown as an error with Retry |
-| PR conflicts | Claude merges the main branch and reruns all tests |
+| PR conflicts | Before Finished or on approval, the task goes to Claude, who merges the main branch and reruns all tests |

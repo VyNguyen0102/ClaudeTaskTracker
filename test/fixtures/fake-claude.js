@@ -59,7 +59,7 @@ const S = process.env.FAKE_SCENARIO || '';
     if (S.includes('hang') && !opt('--resume')) await new Promise(() => setInterval(() => {}, 1e3));
     fs.mkdirSync('src', { recursive: true }); fs.mkdirSync('test', { recursive: true });
     const op = n === 'add' ? '+' : '-';
-    fs.writeFileSync(`src/${n}.js`, `module.exports=(a,b)=>{if(typeof a!=='number')throw new TypeError('number');return a${op}b};${prompt.includes('did not accept') ? '\n// fixed' : ''}\n`);
+    fs.writeFileSync(`src/${n}.js`, `module.exports=(a,b)=>{if(typeof a!=='number')throw new TypeError('number');return a${op}b};${/did not accept|conflicts with/.test(prompt) ? '\n// fixed' : ''}\n`);
     fs.writeFileSync(`test/${n}-ok.test.js`, `require('node:test')('ok',()=>require('assert').equal(require('../src/${n}')(4,2),${S.includes('failtest') ? 99 : n === 'add' ? 6 : 2}))\n`);
     fs.writeFileSync(`test/${n}-err.test.js`, `require('node:test')('err',()=>require('assert').throws(()=>require('../src/${n}')('a',2),TypeError))\n`);
     const dirty = await t('open_pr', { title: 'x', body: 'y' }); if (!dirty.err) throw new Error('should require a commit');

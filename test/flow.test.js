@@ -134,3 +134,8 @@ flow('Unpushed commits are reported and can be pushed', '', async (w) => {
   await w.tr.start(); w.pid = await w.tr.addProject(w.repo); const bad = async () => (await w.tr.checkProject(w.pid)).filter((c) => !c.ok); assert.deepEqual(await bad(), []);
   w.sh(w.repo, 'git commit -q --allow-empty -m local'); const b = await bad(); assert.equal(b[0].act, 'push-main'); assert.match(b[0].fix, /1 commit that/); await w.tr.pushMain(w.pid); assert.deepEqual(await bad(), []);
 });
+flow('A conflict found on approval goes back to Claude, then can be approved', '', async (w) => {
+  await w.begin(); await col(w, 'DEM-1', 'finished'); const id = w.t('DEM-1').id; await w.until(() => !w.tr.detail(id).active, 'session ends');
+  const f = w.env.FAKE_GH_STATE + '.conflict'; fs.writeFileSync(f, ''); assert.deepEqual(await w.tr.accept(id), { conflict: true }); fs.rmSync(f); assert.equal(w.t('DEM-1').col, 'doing');
+  await col(w, 'DEM-1', 'finished'); assert(w.calls().some((c) => /conflicts with main/.test(c.prompt))); assert.equal(await w.tr.accept(id), undefined); assert.equal(w.t('DEM-1').col, 'done');
+});

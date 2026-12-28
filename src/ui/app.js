@@ -203,7 +203,7 @@ const acts = {
   hold: (b) => call('hold', +b.dataset.id, !!b.dataset.on), stop: (b) => call('stopTask', +b.dataset.id),
   retry: (b) => call('retry', { taskId: +b.dataset.id }), 'retry-req': (b) => call('retry', { requirementId: +b.dataset.id }),
   confirm: (b) => call('confirmRun', +b.dataset.id, b.checked), pr: (b) => call('openUrl', b.dataset.id),
-  async accept(b) { b.disabled = true; try { await call('accept', +b.dataset.id); toast('PR merged'); } finally { refresh(); } },
+  async accept(b) { b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
   answer: (b) => call('answer', +b.dataset.id, b.dataset.value),
   async send(b) { const k = 'q' + b.dataset.id; await call('answer', +b.dataset.id, S.drafts[k] || ''); delete S.drafts[k]; },
   image: async (b) => modal(`<img src="${S.images[b.dataset.id] || await call('image', +b.dataset.id)}" alt="Test evidence"><div class="end"><button data-act="cancel">Close</button></div>`, true),

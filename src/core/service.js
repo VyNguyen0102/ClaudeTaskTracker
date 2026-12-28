@@ -209,6 +209,12 @@ class Tracker extends EventEmitter {
       await this.refreshPr(t); t = this.task(id);
       const pr = JSON.parse(t.pr || 'null');
       if (!(pr && pr.state === 'MERGED' && pr.headRefOid === t.head_sha)) {
+        // The main branch moved on after testing: Claude resolves it and brings the task back.
+        if (pr && pr.state === 'OPEN' && pr.mergeable === 'CONFLICTING') {
+          this.setTask(id, { col: 'doing', fail_count: 0, merge_error: null }); this.log(id, 'App', 'The PR conflicts with the main branch, sent back to Claude');
+          this.resumeExecute(t, `The PR conflicts with ${p.main_branch}. Run git fetch origin, git merge origin/${p.main_branch}, resolve the conflicts keeping both sides' behaviour, commit, open_pr, run_test_cases, then request_finish.`);
+          this.changed(); this.pump(); return { conflict: true };
+        }
         const g = this.gates(t)[3];
         if (!passed(g)) throw new Error(missing(g).join('\n'));
         const r = await this.gh(t, ['pr', 'merge', String(pr.number), '--squash', '--match-head-commit', t.head_sha]);

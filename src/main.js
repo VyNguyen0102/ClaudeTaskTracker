@@ -44,7 +44,7 @@ async function validateMermaid(text) {
   return helper.webContents.executeJavaScript(`mermaid.render('v'+Date.now(), ${JSON.stringify(text)}).then(()=>null, e=>String(e.message||e).slice(0,400))`);
 }
 
-const methods = ['snapshot', 'detail', 'image', 'updateProject', 'removeProject', 'checkProject', 'startLogin', 'sendLoginCode', 'cancelLogin', 'previewRepo', 'createRepo', 'pushMain', 'addRequirement', 'answer', 'hold', 'stopTask', 'retry', 'confirmRun', 'accept', 'reject', 'answerSuggested', 'changeTask', 'chat', 'sendChat', 'stopChat', 'clearChat'];
+const methods = ['snapshot', 'detail', 'image', 'updateProject', 'removeProject', 'checkProject', 'startLogin', 'sendLoginCode', 'cancelLogin', 'previewRepo', 'createRepo', 'pushMain', 'addRequirement', 'answer', 'hold', 'stopTask', 'retry', 'confirmRun', 'accept', 'reject', 'answerSuggested', 'changeTask', 'chat', 'sendChat', 'stopChat', 'clearChat', 'addImage', 'removeImage', 'attachment'];
 ipcMain.handle('call', async (e, name, args) => {
   if (e.senderFrame !== win?.webContents.mainFrame) return { error: 'forbidden' };
   try {

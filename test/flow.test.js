@@ -139,3 +139,13 @@ flow('A conflict found on approval goes back to Claude, then can be approved', '
   const f = w.env.FAKE_GH_STATE + '.conflict'; fs.writeFileSync(f, ''); assert.deepEqual(await w.tr.accept(id), { conflict: true }); fs.rmSync(f); assert.equal(w.t('DEM-1').col, 'doing');
   await col(w, 'DEM-1', 'finished'); assert(w.calls().some((c) => /conflicts with main/.test(c.prompt))); assert.equal(await w.tr.accept(id), undefined); assert.equal(w.t('DEM-1').col, 'done');
 });
+flow('Images reach Claude in requests, chat and change requests', '', async (w) => {
+  await w.tr.start(); w.pid = await w.tr.addProject(w.repo); const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(200, 1)]), add = (n) => w.tr.addImage(w.pid, n, new Uint8Array(png));
+  assert.throws(() => w.tr.addImage(w.pid, 'a.pdf', Buffer.from('%PDF-1.4 and more')), /a\.pdf is not/); const gone = add('x.png'), gp = w.tr.db.get('SELECT path FROM attachments WHERE id=?', gone).path; w.tr.removeImage(gone); assert(!fs.existsSync(gp));
+  const a = add('mock.png'); assert.match(w.tr.attachment(a), /^data:image\/png/); w.tr.addRequirement(w.pid, '', [a]); const p = w.tr.db.get('SELECT path FROM attachments WHERE id=?', a).path; const q = await w.until(() => w.q('question'), 'question');
+  const c = w.calls()[0]; assert(c.prompt.includes(p)); assert.match(c.prompt, /Read tool/); assert.equal(c.args[c.args.indexOf('--add-dir') + 1], w.tr.attachDir(w.pid)); w.tr.removeImage(a); assert(fs.existsSync(p));
+  w.tr.answer(q.id, 'Yes'); await col(w, 'DEM-1', 'finished'); assert.deepEqual(w.tr.detail(w.t('DEM-1').id).requirementImages, [a]); assert(w.calls().filter((x) => x.args.join(' ').includes('submit_review')).every((x) => x.prompt.includes(p))); assert(w.calls().some((x) => x.args.includes('--permission-prompt-tool') && x.prompt.includes(p)));
+  const b = add('chat.png'); w.tr.sendChat(w.pid, '', [b]); await w.until(() => !w.tr.chat(w.pid).running && w.tr.chat(w.pid).messages.some((m) => m.role === 'assistant'), 'reply'); assert.deepEqual(w.tr.chat(w.pid).messages[0].images, [b]);
+  const d = add('fix.png'), id = w.t('DEM-1').id; await w.until(() => !w.tr.detail(id).active, 'session ends'); w.tr.reject(id, 'wrong', 'Look', [d]); const dp = w.tr.db.get('SELECT path FROM attachments WHERE id=?', d).path; await w.until(() => w.calls().some((x) => x.prompt.includes(dp)), 'image in fix'); assert(!w.tr.detail(id).events.some((e) => e.text.includes(dp))); await col(w, 'DEM-1', 'finished');
+  assert.throws(() => w.tr.sendChat(w.pid, 'x', [9999]), /missing/); w.tr.stop(); w.tr = w.make(); await w.tr.start(); assert.deepEqual(w.tr.chat(w.pid).messages[0].images, [b]);
+});

@@ -69,7 +69,7 @@ const S = process.env.FAKE_SCENARIO || '';
     if (S.includes('failtest')) { for (let i = 0; i < 3; i++) await t('run_test_cases', {}); const r = await t('run_test_cases', {}); if (!r.err) throw new Error('should block after 3 failures'); await t('ask_user', { question: 'Tests fail, what now?', options: ['Change the requirement', 'Look again'], recommended: 'Look again', reason: 'r' }); }
     else {
       await t('run_test_cases', {});
-      if (S.includes('manual')) { const f = path.join(opt('--add-dir'), 'x.png'); fs.writeFileSync(f, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(200)])); const out = await t('attach_evidence', { testCaseId: 'TC-3', imagePath: '/etc/hostname', actual: 'x' }); if (!out.err) throw new Error('should block outside paths'); await t('attach_evidence', { testCaseId: 'TC-3', imagePath: f, actual: 'Layout is right' }); }
+      if (S.includes('manual')) { const f = path.join(a[a.indexOf('--add-dir') + 2], 'x.png'); fs.writeFileSync(f, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(200)])); const out = await t('attach_evidence', { testCaseId: 'TC-3', imagePath: '/etc/hostname', actual: 'x' }); if (!out.err) throw new Error('should block outside paths'); await t('attach_evidence', { testCaseId: 'TC-3', imagePath: f, actual: 'Layout is right' }); }
       await t('request_finish', { summary: `Add function ${n} with type checks` });
     }
   }

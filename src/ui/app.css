@@ -65,3 +65,5 @@ label.f input[type=checkbox]{margin-right:6px}details summary{cursor:pointer}
 #app.chatting~#banners{right:390px;width:min(420px,calc(100vw - 638px))}
 #banners .banner{margin:0;flex-wrap:wrap;box-shadow:0 6px 24px #0003;border:1px solid var(--line)}#banners .banner .grow{flex-basis:100%}
 .banner code{display:block;font:12.5px Menlo,"DejaVu Sans Mono",monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.banner .grow{min-width:0}
+.atts{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}.att{position:relative;display:block}.att>button:first-child{padding:0;width:74px;height:56px;border-radius:7px;overflow:hidden;background:var(--col);display:block}.att img{width:100%;height:100%;object-fit:cover;display:block}
+.att .x{position:absolute;top:-6px;right:-6px;width:20px;height:20px;padding:0;border-radius:50%;font-size:10px;line-height:1}.filedrop{outline:2px dashed var(--accent);outline-offset:-6px}.msg.user .atts{margin:2px 0 6px}

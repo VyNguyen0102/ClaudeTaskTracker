@@ -52,7 +52,7 @@ Automatic when every condition holds and no other task of the project is being b
 
 A workflow is needed with two or more roles or systems, business branches, several states, or async work, retries or rollback.
 
-**Independent review.** A separate read-only Claude session looks for mistakes in the spec. Each issue is either fixed by the spec writer or asked to the user. After three rounds without passing, the user chooses between fixing it as suggested and continuing.
+**Independent review.** A separate read-only Claude session looks for mistakes in the spec. Each issue is either fixed by the spec writer or asked to the user. Later rounds check that earlier issues are solved. After five rounds without passing, the user chooses between fixing it as suggested and continuing.
 
 When a task enters Doing its spec is **locked**. Changing it sends the task back to Todo and through Gate 1 again.
 

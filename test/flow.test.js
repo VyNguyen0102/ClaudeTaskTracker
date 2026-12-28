@@ -38,7 +38,7 @@ flow('Review asks the user, then the spec is revised', 'reviewask', async (w) =>
   w.tr.answer(q.id, 'No'); await w.until(() => { const n = w.q('question'); if (n) w.tr.answer(n.id, 'No'); return w.t('DEM-1').col === 'finished'; }, 'done');
   assert(w.calls().some((c) => /needs changes/.test(c.prompt) && /Answer: No/.test(c.prompt)));
 });
-flow('After 3 failed reviews the user is asked and can continue', 'strict', async (w) => {
+flow('After 5 failed reviews the user is asked and can continue', 'strict', async (w) => {
   await w.begin(); const q = await w.until(() => w.tr.snapshot(w.pid).questions.find((x) => x.kind === 'override' && x.task_key === 'DEM-1'), 'override');
   assert.equal(w.t('DEM-1').col, 'todo'); w.tr.answer(q.id, 'Accept and continue'); await col(w, 'DEM-1', 'finished');
 });

@@ -52,7 +52,7 @@ ${qs.length ? `\nThe user answered:\n${answers(qs)}\n` : ''}
 If something is still unclear, call ask_user and end your turn. When it is clear, call update_task_spec with the full revised spec.
 
 ${SPEC_RULES(allowed)}`,
-  review: (t, spec, content, others) => `You are an independent reviewer. You did NOT write this spec, and your job is to find mistakes before any code is written.
+  review: (t, spec, content, others, previous) => `You are an independent reviewer. You did NOT write this spec, and your job is to find mistakes before any code is written.
 
 The user's original request:
 <request>
@@ -64,7 +64,10 @@ ${specText(t, spec)}
 Other tasks from the same request:
 ${others || '(none)'}
 
-Read the related code, then check for:
+${previous ? `Earlier reviews reported the issues below and the spec was revised since. Check that they are solved. Beyond that, report only problems that would make the finished product wrong; let small gaps go.
+${previous}
+
+` : ''}Read the related code, then check for:
 - Wording that cannot be measured, and requirements that are ambiguous, unreasonable or impossible.
 - Contradictions between ACs, with other tasks, with the original request or with existing code.
 - Missing cases: empty data, errors, limits, permissions.

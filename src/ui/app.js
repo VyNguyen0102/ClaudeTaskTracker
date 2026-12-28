@@ -106,8 +106,8 @@ function renderBoard() {
 function question(q) {
   const fixed = q.kind === 'permission' || q.kind === 'command', key = 'q' + q.id;
   return `<div class="box"><div class="row"><span class="chip">${h(q.project)}</span>${q.task_key ? `<button class="chip" data-act="open" data-id="${q.task_id}" data-project="${q.project_id}">${h(q.task_key)}</button>` : `<span class="chip">${q.kind === 'permission' ? 'Chat' : 'Interview'}</span>`}</div>
-  <p class="pre">${h(q.content)}</p>${fixed && q.payload?.command ? `<pre>${h(q.payload.command)}</pre>` : ''}
-  <div class="row">${[...q.options].sort((a, b) => (b === q.recommended) - (a === q.recommended)).map((o) => `<button class="${o === q.recommended ? 'primary' : ''}" data-act="answer" data-id="${q.id}" data-value="${h(o)}">${h(o)}${o === q.recommended ? '<span class="sug">Suggested</span>' : ''}</button>`).join('')}</div>${q.reason ? `<p class="hint">${h(q.reason)}</p>` : ''}
+  <p class="pre">${h(q.content)}</p>${q.payload?.details ? `<details class="hint"><summary>Show details</summary><div class="pre">${h(q.payload.details)}</div></details>` : ''}${fixed && q.payload?.command ? `<pre>${h(q.payload.command)}</pre>` : ''}
+  <div class="row">${[...q.options].sort((a, b) => (b === q.recommended) - (a === q.recommended)).map((o) => `<button class="${o === q.recommended ? 'primary' : ''}" data-act="answer" data-id="${q.id}" data-value="${h(o)}">${h(o)}${o === q.recommended ? ' <span class="sug">Suggested</span>' : ''}</button>`).join('')}</div>${q.reason ? `<p class="hint">${h(q.reason)}</p>` : ''}
   ${fixed ? '' : `<div class="row" style="margin-top:8px;align-items:flex-end"><textarea class="grow" style="flex-basis:300px" data-draft="${key}" aria-label="Answer" placeholder="Or type your own answer"></textarea><button class="primary" data-act="send" data-id="${q.id}">Send</button></div>`}</div>`;
 }
 function renderInbox() {

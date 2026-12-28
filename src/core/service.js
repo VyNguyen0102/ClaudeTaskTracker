@@ -296,7 +296,7 @@ class Tracker extends EventEmitter {
         if (failed.includes('G1-6')) {
           const req = this.db.get('SELECT content FROM requirements WHERE id=?', t.requirement_id).content;
           const others = this.db.all('SELECT * FROM tasks WHERE requirement_id=? AND id<>?', t.requirement_id, t.id).map((o) => `- ${o.key} ${o.title}: ${this.spec(o).description}`).join('\n');
-          this.newSession('review', ids, P.review(t, this.spec(t), req, others)); this.again = true; continue;
+          this.newSession('review', ids, P.review(t, this.spec(t), req, others, t.review_rounds ? this.db.all("SELECT text FROM events WHERE task_id=? AND actor='Review' ORDER BY id DESC LIMIT ?", t.id, Math.min(t.review_rounds, 2)).map((e) => e.text).join('\n') : '')); this.again = true; continue;
         }
         if (!failed.length && !this.db.get("SELECT 1 FROM sessions WHERE project_id=? AND kind='execute' AND status IN('running','queued')", pid)) { await this.begin(t, p); this.again = true; }
       }
@@ -495,9 +495,9 @@ class Tracker extends EventEmitter {
     const text = issues.map((i) => `- ${i.text}`).join('\n'), rounds = t.review_rounds + 1;
     this.log(t.id, 'Review', `Not passed, round ${rounds}:\n${text}`);
     const ref = { project_id: t.project_id, requirement_id: t.requirement_id, task_id: t.id };
-    if (rounds >= 3) {
+    if (rounds >= 5) {
       this.setTask(t.id, { review_rounds: rounds });
-      this.ask({ ...ref, kind: 'override', content: `${t.key} did not pass after ${rounds} review rounds:\n${text}`, options: ['Fix as suggested', 'Accept and continue'], recommended: 'Fix as suggested', reason: 'The spec gets more precise before any code is written.', payload: { reason: text } });
+      this.ask({ ...ref, kind: 'override', content: `The spec of ${t.key} still has ${issues.length} open point${issues.length === 1 ? '' : 's'} after ${rounds} reviews. Let Claude keep improving it, or build it as it is?`, options: ['Fix as suggested', 'Accept and continue'], recommended: 'Fix as suggested', reason: 'The spec gets more precise before any code is written.', payload: { reason: text, details: text } });
     } else {
       this.setTask(t.id, { review_rounds: rounds, need_refine: text });
       for (const i of issues.filter((x) => x.type === 'question')) this.ask({ ...ref, kind: 'question', content: String(i.text), options: (i.options || []).map(String), recommended: i.recommended && String(i.recommended), reason: i.reason });

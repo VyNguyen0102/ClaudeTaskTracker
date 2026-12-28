@@ -89,7 +89,7 @@ The user then approves, and the app squash-merges the PR and removes the branch.
 ## 7. What the user sees
 
 - **Needs you**: questions, permission requests and finished tasks from all projects. Every question has 2 to 4 options with one marked **Suggested** and a reason. **Accept all suggestions** answers them at once. Permission requests carry no suggestion.
-- **Board**: four columns. Permission requests, questions and approvals can be answered on the card and in the banner. Dragging a card cannot skip a gate; it shows what is missing.
+- **Board**: four columns. Permission requests, questions and approvals can be answered on the card and in the banner. Dragging a card cannot skip a gate; it shows what is missing. A search box filters cards by key or title while typing, ignoring case and Vietnamese accents. While filtering, column counts read "matches/total" and a column with tasks but no match says "No matching tasks". New request cards are never filtered. The query is cleared when another project opens. Repaints wait while an IME composition (Telex, VNI) is active in the focused area.
 - **Task**: overview with gate conditions, criteria and tests, workflow, evidence, log. Actions: Request change, Hold, Stop, Retry, Send back, Approve and merge.
 - **Banner**: the next setup step with a button. It covers Claude and GitHub sign-in, GitHub CLI, repo creation and unpushed commits.
 - **Chat**: a conversation with Claude Code in the project folder, for anything without a button. It can read the board, start requests, revise, hold and retry tasks. It cannot approve or merge through the app's tools and is told never to.

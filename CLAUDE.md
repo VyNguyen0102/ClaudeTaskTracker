@@ -21,6 +21,7 @@ npm install
 npm start          # run the app
 npm test           # gates and full flow, with fake Claude and GitHub
 npm run test:ui    # click through the real window and take screenshots
+npm run test:board-search  # board search in the real window. Run after board UI changes
 npm run pack       # build the .app into dist/
 ```
 

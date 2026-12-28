@@ -293,7 +293,7 @@ class Tracker extends EventEmitter {
       this.setTask(t.id, { col: 'doing', branch, worktree, fail_count: 0 });
       this.log(t.id, 'App', `Cổng 1 đạt, khóa đặc tả v${t.spec_version} và bắt đầu`);
       const old = this.db.get("SELECT 1 FROM sessions WHERE task_id=? AND kind='execute'", t.id);
-      this.resumeExecute(t, old ? P.revised(t, this.spec(t)) : P.execute(t, this.spec(t), branch, p.main_branch, this.inbox(t)));
+      this.resumeExecute(t, old ? P.revised(t, this.spec(t)) : P.execute(t, this.spec(t), branch, p.main_branch, this.inbox(t), p.allowed));
     } catch (e) { this.setTask(t.id, { error: e.message }); this.log(t.id, 'App', e.message); }
   }
   inbox(t) { return path.join(this.dataDir, 'inbox', t.key); }
@@ -438,7 +438,7 @@ class Tracker extends EventEmitter {
     const ref = { project_id: t.project_id, requirement_id: t.requirement_id, task_id: t.id };
     if (rounds >= 3) {
       this.setTask(t.id, { review_rounds: rounds });
-      this.ask({ ...ref, kind: 'override', content: `${t.key} chưa đạt sau ${rounds} lần rà soát:\n${text}`, options: ['Chấp nhận và làm tiếp'], payload: { reason: text } });
+      this.ask({ ...ref, kind: 'override', content: `${t.key} chưa đạt sau ${rounds} lần rà soát:\n${text}`, options: ['Sửa theo góp ý', 'Chấp nhận và làm tiếp'], payload: { reason: text } });
     } else {
       this.setTask(t.id, { review_rounds: rounds, need_refine: text });
       for (const i of issues.filter((x) => x.type === 'question')) this.ask({ ...ref, kind: 'question', content: String(i.text), options: (i.options || []).map(String) });

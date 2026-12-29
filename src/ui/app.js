@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLS = [['todo', 'Todo'], ['doing', 'Doing'], ['finished', 'Finished'], ['done', 'Done']];
-const S = { view: 'board', project: null, data: null, task: null, detail: null, tab: 'req', drafts: {}, images: {}, checks: {}, att: {}, thumbs: {} };
+const S = { view: 'board', project: null, data: null, task: null, detail: null, tab: 'req', drafts: {}, images: {}, imageReq: {}, checks: {}, att: {}, thumbs: {} };
 if (api.mac) document.body.classList.add('mac');
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', suppressErrorRendering: true });
 
@@ -166,6 +166,26 @@ function renderInbox() {
   paint($('#main'), `<div class="head"><h1>Needs you</h1>${chatBtn()}</div><div class="list" data-scroll="inbox">${a.length ? `<h3>Ready to approve</h3>${ap}` : ''}${q.length ? `<h3>Questions</h3>${groups}` : a.length ? '' : '<div class="empty">Nothing needs you right now. Questions and finished tasks appear here.</div>'}</div>`);
 }
 const gateHtml = (g) => g.map((x) => `<div class="gate"><span class="${x.ok ? 'y' : 'n'}">${x.ok ? '✓' : '○'}</span><div>${h(x.text)}${x.problems.map((p) => `<div class="no">${h(p)}</div>`).join('')}</div></div>`).join('');
+// One request per evidence image id. The thumbnails and the viewer share the same pending promise.
+const imageReq = (id) => (S.imageReq[id] ||= api.call('image', +id).then((u) => (S.images[id] = u)));
+// All evidence images of a task in Evidence table order: test cases in spec order, then the project tests.
+function evidenceIds(d) {
+  const by = Object.fromEntries(d.runs.map((r) => [r.tc_id, r]));
+  return [...d.spec.testCases.flatMap((t) => (by[t.id] ? by[t.id].images : [])), ...(by[d.regression] ? by[d.regression].images : [])];
+}
+const viewerOpen = () => !!(S.viewer && $('#modal').open && $('#modal [data-viewer]') && !document.querySelector('dialog[open]:not(#modal)'));
+// Shows image i of the viewer's list. A result that arrives after the user moved on is ignored.
+function showImage(i, focus) {
+  const v = S.viewer; v.i = Math.max(0, Math.min(v.ids.length - 1, i));
+  const id = String(v.ids[v.i]), first = v.i === 0, last = v.i === v.ids.length - 1;
+  modal(`<div data-viewer><div class="vimg">${S.images[id] ? `<img data-id="${id}" src="${S.images[id]}" alt="Test evidence">` : `<img data-id="${id}" alt="Test evidence">`}</div>
+  <div class="end"><button data-act="img-prev" aria-label="Previous image" ${first ? 'disabled' : ''}>‹ Previous</button><span class="vcount" data-counter>${v.i + 1} / ${v.ids.length}</span><button data-act="img-next" aria-label="Next image" ${last ? 'disabled' : ''}>Next ›</button><span class="grow"></span><button data-act="cancel">Close</button></div></div>`, true);
+  const m = $('#modal'), want = focus && $(`[data-act="${focus}"]:not(:disabled)`, m); (want || $('[data-act="img-prev"]:not(:disabled), [data-act="img-next"]:not(:disabled), [data-act="cancel"]', m)).focus({ preventScroll: true });
+  if (S.images[id]) return;
+  const current = () => S.viewer === v && v.ids[v.i] === +id && viewerOpen();
+  imageReq(id).then((u) => { if (current()) $('#modal .vimg img').src = u; }, () => { if (current()) $('#modal .vimg').innerHTML = '<p class="no">Could not load this image. Try the next one or close.</p>'; });
+}
+const moveImage = (step) => { if (!viewerOpen()) return; const v = S.viewer, i = v.i + step; if (i < 0 || i >= v.ids.length) return; showImage(i, step < 0 ? 'img-prev' : 'img-next'); };
 const thumbs = (r) => r.images.map((i) => `<button class="thumb" data-act="image" data-id="${i}" aria-label="View image"><img data-img="${i}" alt="" ${S.images[i] ? `src="${S.images[i]}"` : ''}></button>`).join('');
 function matrix(d) {
   const by = Object.fromEntries(d.runs.map((r) => [r.tc_id, r]));
@@ -200,7 +220,7 @@ async function renderDrawer() {
   <div class="db" data-scroll="d-${d.id}-${S.tab}">${S.data.questions.filter((q) => q.task_id === d.id).map(question).join('')}${tabBody(d)}</div>`);
   if (!changed) return;
   loadThumbs(el);
-  for (const i of el.querySelectorAll('img[data-img]')) if (!i.src) api.call('image', +i.dataset.img).then((u) => { S.images[i.dataset.img] = u; i.src = u; }, (e) => { i.parentElement.textContent = e.message; });
+  for (const i of el.querySelectorAll('img[data-img]')) if (!i.src) imageReq(i.dataset.img).then((u) => { i.src = u; }, (e) => { i.parentElement.textContent = e.message; });
   if ($('#flow')) try { const r = await mermaid.render('m' + Date.now(), d.spec.workflow.mermaid); if ($('#flow')) $('#flow').innerHTML = r.svg; } catch (e) { if ($('#flow')) $('#flow').textContent = e.message; }
 }
 // Small, safe formatting for replies: everything is escaped first.
@@ -262,7 +282,8 @@ const acts = {
   async accept(b) { noteProject(b); b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
   answer: (b) => (noteProject(b), call('answer', +b.dataset.id, b.dataset.value)),
   async send(b) { noteProject(b); const k = 'q' + b.dataset.id; await call('answer', +b.dataset.id, S.drafts[k] || ''); delete S.drafts[k]; },
-  image: async (b) => modal(`<img src="${S.images[b.dataset.id] || await call('image', +b.dataset.id)}" alt="Test evidence"><div class="end"><button data-act="cancel">Close</button></div>`, true),
+  image(b) { const id = +b.dataset.id, l = S.detail ? evidenceIds(S.detail) : []; S.viewer = { ids: l.includes(id) ? l : [id], i: 0 }; showImage(S.viewer.ids.indexOf(id)); },
+  'img-prev': () => moveImage(-1), 'img-next': () => moveImage(1),
   'pick-att'(b) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/gif,image/webp'; i.multiple = true; i.onchange = () => attach(b.dataset.key, [...i.files]); i.click(); },
   'drop-att'(b) { const k = b.dataset.key, id = +b.dataset.id; S.att[k] = (S.att[k] || []).filter((x) => x !== id); showAtts(k); return call('removeImage', id); },
   async 'view-att'(b) { const u = S.thumbs[b.dataset.id] || await call('attachment', +b.dataset.id); const m = $('#modal'); if (m.open) { const w = document.createElement('dialog'); w.className = 'wide'; w.innerHTML = `<img src="${u}" alt="Attached image">`; w.onclick = () => w.close(); w.onclose = () => w.remove(); document.body.append(w); return w.showModal(); } modal(`<img src="${u}" alt="Attached image"><div class="end"><button data-act="cancel">Close</button></div>`, true); },
@@ -349,6 +370,8 @@ window.addEventListener('blur', () => endComposition(document.activeElement));
 document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.card[data-act]')) { e.preventDefault(); return void acts.open(e.target); }
   if (e.key === 'Escape' && !$('#modal').open && S.task) acts.close();
+  // Only the evidence image viewer uses the arrow keys. Elsewhere they keep their normal behaviour.
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && viewerOpen()) { e.preventDefault(); return void moveImage(e.key === 'ArrowLeft' ? -1 : 1); }
   if (e.key === 'j' && (e.metaKey || e.ctrlKey) && S.project) { e.preventDefault(); return void acts.chat(); }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.closest?.('#chat') && e.target.dataset.draft) { e.preventDefault(); return void acts['chat-send']().catch(() => {}); }
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.dataset?.draft) (e.target.closest('.box,dialog')?.querySelector('.primary'))?.click();

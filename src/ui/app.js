@@ -173,12 +173,25 @@ function evidenceIds(d) {
   const by = Object.fromEntries(d.runs.map((r) => [r.tc_id, r]));
   return [...d.spec.testCases.flatMap((t) => (by[t.id] ? by[t.id].images : [])), ...(by[d.regression] ? by[d.regression].images : [])];
 }
+// What to verify on an evidence image: its test case and every AC it covers, or the Project tests result.
+// Returns '' when the image belongs to no known run, so the viewer shows no panel.
+function evidencePanel(d, id) {
+  const r = d && d.runs.find((x) => x.images.includes(+id));
+  if (!r) return '';
+  if (r.tc_id === d.regression) return `<aside class="vpanel" data-evidence-panel><p class="vtc">Project tests: the full project test suite ${r.passed ? 'passed' : 'failed'}</p></aside>`;
+  const t = d.spec.testCases.find((x) => x.id === r.tc_id);
+  if (!t) return '';
+  const acs = (t.criteria || []).map((c) => { const a = d.spec.criteria.find((x) => x.id === c);
+    return a ? `<div class="box" data-ac="${h(c)}"><span class="vid">${h(c)}</span><p><span class="lbl">Given</span> ${h(a.given)}</p><p><span class="lbl">When</span> ${h(a.when)}</p><p><span class="lbl">Then</span> ${h(a.then)}</p></div>`
+      : `<div class="box" data-ac="${h(c)}"><span class="vid">${h(c)}</span><p class="no">AC not found</p></div>`; }).join('');
+  return `<aside class="vpanel" data-evidence-panel><div class="lbl">Test case</div><p class="vtc"><span class="vid">${h(t.id)}</span> ${h(t.title)}</p><p><span class="lbl">Expected</span> ${h(t.expected)}</p>${acs}</aside>`;
+}
 const viewerOpen = () => !!(S.viewer && $('#modal').open && $('#modal [data-viewer]') && !document.querySelector('dialog[open]:not(#modal)'));
 // Shows image i of the viewer's list. A result that arrives after the user moved on is ignored.
 function showImage(i, focus) {
   const v = S.viewer; v.i = Math.max(0, Math.min(v.ids.length - 1, i));
   const id = String(v.ids[v.i]), first = v.i === 0, last = v.i === v.ids.length - 1;
-  modal(`<div data-viewer><div class="vimg">${S.images[id] ? `<img data-id="${id}" src="${h(S.images[id])}" alt="Test evidence">` : `<img data-id="${id}" alt="Test evidence">`}</div>
+  modal(`<div data-viewer><div class="vbody"><div class="vimg">${S.images[id] ? `<img data-id="${id}" src="${h(S.images[id])}" alt="Test evidence">` : `<img data-id="${id}" alt="Test evidence">`}</div>${evidencePanel(v.task, id)}</div>
   <div class="end"><button data-act="img-prev" aria-label="Previous image" ${first ? 'disabled' : ''}>‹ Previous</button><span class="vcount" data-counter>${v.i + 1} / ${v.ids.length}</span><button data-act="img-next" aria-label="Next image" ${last ? 'disabled' : ''}>Next ›</button><span class="grow"></span><button data-act="close-viewer">Close</button></div></div>`, 'wide viewer');
   const m = $('#modal'), want = focus && $(`[data-act="${focus}"]:not(:disabled)`, m); (want || $('[data-act="img-prev"]:not(:disabled), [data-act="img-next"]:not(:disabled), [data-act="close-viewer"]', m)).focus({ preventScroll: true });
   if (S.images[id]) return;
@@ -289,7 +302,7 @@ const acts = {
   async accept(b) { noteProject(b); b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
   answer: (b) => (noteProject(b), call('answer', +b.dataset.id, b.dataset.value)),
   async send(b) { noteProject(b); const k = 'q' + b.dataset.id; await call('answer', +b.dataset.id, S.drafts[k] || ''); delete S.drafts[k]; },
-  image(b) { const id = +b.dataset.id, l = S.detail ? evidenceIds(S.detail) : []; S.viewer = { ids: l.includes(id) ? l : [id], i: 0 }; showImage(S.viewer.ids.indexOf(id)); },
+  image(b) { const id = +b.dataset.id, l = S.detail ? evidenceIds(S.detail) : []; S.viewer = { ids: l.includes(id) ? l : [id], i: 0, task: S.detail }; showImage(S.viewer.ids.indexOf(id)); },
   'img-prev': () => moveImage(-1), 'img-next': () => moveImage(1),
   'pick-att'(b) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/gif,image/webp'; i.multiple = true; i.onchange = () => attach(b.dataset.key, [...i.files]); i.click(); },
   'drop-att'(b) { const k = b.dataset.key, id = +b.dataset.id; S.att[k] = (S.att[k] || []).filter((x) => x !== id); showAtts(k); return call('removeImage', id); },

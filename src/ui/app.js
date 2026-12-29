@@ -141,12 +141,14 @@ function renderBoard() {
     return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div>${attHtml(r.images)}<div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>${S.data.questions.filter((q) => q.requirement_id === r.id && !q.task_id).slice(0, 1).map(inline).join('')}` : '<span class="chip run">Interviewing</span></div>'}</div>`;
   }).join('');
   const q = S.drafts.search ?? '', filtering = q.trim() !== '';
-  paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<input type="search" aria-label="Search tasks" placeholder="Search by key or title" data-draft="search" autocomplete="off" spellcheck="false"><button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}<button class="primary" data-act="new-req">New request</button></div>
+  paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<input type="search" aria-label="Search tasks" placeholder="Search by key or title" data-draft="search" autocomplete="off" spellcheck="false"><button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}</div>
   <div class="board" data-scroll="board">${COLS.map(([c, n]) => {
     const all = S.data.tasks.filter((t) => t.col === c), l = filtering ? all.filter((t) => matchTask(t, q)) : all, extra = c === 'todo' ? reqs : '';
+    // Todo starts with a sticky New request button, shown even when Todo is empty or the search hides everything.
+    const top = c === 'todo' ? '<button class="primary newreq" data-act="new-req">New request</button>' : '';
     const empty = { todo: 'Click "New request" to start.', doing: 'Tasks move here on their own once they are ready.', finished: 'Finished tasks wait here for your approval.', done: 'Merged tasks.' }[c];
     const msg = all.length && !l.length ? '<div class="empty">No matching tasks</div>' : !all.length && !extra ? `<div class="empty">${empty}</div>` : '';
-    return `<section class="col c-${c}" data-col="${c}" data-scroll="col-${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${extra}${l.map(card).join('')}${msg}</section>`;
+    return `<section class="col c-${c}" data-col="${c}" data-scroll="col-${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${top}${extra}${l.map(card).join('')}${msg}</section>`;
   }).join('')}</div>`);
   layoutBanners(); // a repaint drops the board's bottom padding
 }

@@ -5,7 +5,7 @@ const str = { type: 'string' };
 const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required });
 const arr = (items) => ({ type: 'array', items });
 const SPEC = {
-  description: str,
+  description: { ...str, description: 'Markdown with sections Goal, Changes, Out of scope, Notes' },
   workflow: obj({ needed: { type: 'boolean' }, reason: str, mermaid: str }, ['needed', 'reason']),
   criteria: arr(obj({ id: str, given: str, when: str, then: str })),
   testCases: arr(obj({ id: str, title: str, criteria: arr(str), precondition: str, steps: str, expected: str, command: str,
@@ -21,7 +21,7 @@ const TOOLS = [
   { name: 'open_pr', kinds: ['execute'], description: 'The app pushes the task branch and creates or updates the PR. Commit first.', inputSchema: obj({ title: str, body: str }) },
   { name: 'run_test_cases', kinds: ['execute'], description: 'The app runs the test case commands on the current commit and stores evidence. Leave ids empty to run all.', inputSchema: obj({ ids: arr(str) }, []) },
   { name: 'attach_evidence', kinds: ['execute'], description: 'Submit a screenshot for a test case that has manualReason.', inputSchema: obj({ testCaseId: str, imagePath: str, actual: str }) },
-  { name: 'request_finish', kinds: ['execute'], description: 'Ask to move the task to Finished. The app checks and returns what is missing.', inputSchema: obj({ summary: str }) },
+  { name: 'request_finish', kinds: ['execute'], description: 'Ask to move the task to Finished. The app checks and returns what is missing.', inputSchema: obj({ summary: { ...str, description: 'Markdown bullet list of the changes' } }) },
   { name: 'return_to_todo', kinds: ['execute'], description: 'Send the task back to Todo because the requirement is wrong, contradictory or must change.', inputSchema: obj({ reason: str }) },
   { name: 'get_board', kinds: ['chat'], description: 'Read all tasks on the board with their column, status, what is missing, PR and open questions.', inputSchema: obj({}) },
   { name: 'new_request', kinds: ['chat'], description: 'Start a new request on the board. The app interviews the user, then splits it into tasks.', inputSchema: obj({ content: str }) },

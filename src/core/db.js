@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS events(
 function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
-  for (const [t, c] of [['questions', 'recommended TEXT'], ['questions', 'reason TEXT'], ['requirements', "images TEXT NOT NULL DEFAULT '[]'"], ['chat_messages', "images TEXT NOT NULL DEFAULT '[]'"]]) try { db.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch { /* already there */ }
+  for (const [t, c] of [['questions', 'recommended TEXT'], ['questions', 'reason TEXT'], ['requirements', "images TEXT NOT NULL DEFAULT '[]'"], ['chat_messages', "images TEXT NOT NULL DEFAULT '[]'"], ['tasks', 'closed_at TEXT'], ['requirements', 'closed_at TEXT']]) try { db.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch { /* already there */ }
   const cache = new Map();
   const st = (q) => { if (!cache.has(q)) cache.set(q, db.prepare(q)); return cache.get(q); };
   const api = {

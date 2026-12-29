@@ -34,8 +34,10 @@ class Tracker extends EventEmitter {
     // The app just reopened: old permission requests lost their caller; resume sessions that were running.
     this.db.run("UPDATE questions SET status='cancelled' WHERE status='open' AND kind='permission'");
     this.db.run("UPDATE sessions SET status='idle' WHERE kind='chat' AND status='running'");
-    for (const s of this.db.all("SELECT * FROM sessions WHERE status='running'"))
-      this.db.update('sessions', s.id, { status: 'queued', prompt: s.started ? 'The app was just reopened. Check the state with get_context and continue.' : s.prompt });
+    for (const s of this.db.all("SELECT * FROM sessions WHERE status IN('running','queued','waiting')")) {
+      if (this.isClosed(s)) this.db.update('sessions', s.id, { status: 'done' }); // Closed items never resume
+      else if (s.status === 'running') this.db.update('sessions', s.id, { status: 'queued', prompt: s.started ? 'The app was just reopened. Check the state with get_context and continue.' : s.prompt });
+    }
     this.pump();
   }
   stop() { this.closed = true; for (const p of this.procs.values()) p.kill(); if (this.loginChild) killTree(this.loginChild); killAll(); if (this.mcp) this.mcp.close(); }
@@ -47,6 +49,13 @@ class Tracker extends EventEmitter {
   setTask(id, row) { this.db.update('tasks', id, { ...row, updated_at: now() }); }
   deps(t) { return this.db.all('SELECT t.key,t.col FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_id WHERE d.task_id=?', t.id); }
   openQ(t) { return this.db.get("SELECT COUNT(*) n FROM questions WHERE task_id=? AND status='open'", t.id).n; }
+  request(id) { const r = this.db.get('SELECT * FROM requirements WHERE id=?', id); if (!r) throw new Error('Request not found'); return r; }
+  open(t) { if (t.closed_at) throw new Error('This task is closed'); return t; }
+  // A session belongs to a closed item: its task, or for interviews its request, is closed.
+  isClosed(s) {
+    if (s.task_id) return !!(this.db.get('SELECT closed_at FROM tasks WHERE id=?', s.task_id) || {}).closed_at;
+    return !!(s.requirement_id && this.db.get("SELECT 1 FROM requirements WHERE id=? AND status='closed'", s.requirement_id));
+  }
 
   // ---------- Project ----------
   async addProject(folder) {
@@ -150,7 +159,7 @@ class Tracker extends EventEmitter {
     for (const q of this.db.all("SELECT id,recommended FROM questions WHERE project_id=? AND status='open' AND kind IN('question','override') AND recommended IS NOT NULL ORDER BY id", projectId)) this.answer(q.id, q.recommended);
   }
   changeTask(id, text, images) {
-    const t = this.task(id); text = String(text || '').trim();
+    const t = this.open(this.task(id)); text = String(text || '').trim();
     if (!text) throw new Error('Describe the change');
     if (t.col === 'done') throw new Error('This task is Done. Create a new request instead.');
     if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
@@ -194,14 +203,14 @@ class Tracker extends EventEmitter {
   tool_get_board(s) { const b = this.snapshot(s.project_id); return { requests: b.requirements.map((q) => ({ content: q.content, status: q.status, error: q.error })), openQuestions: b.questions.filter((q) => q.project_id === s.project_id).map((q) => ({ task: q.task_key, question: q.content })), tasks: b.tasks.map((t) => ({ key: t.key, title: t.title, column: t.col, status: t.label.text, missing: t.missing, pr: t.pr && t.pr.url })) }; }
   tool_new_request(s, a) { this.addRequirement(s.project_id, a.content); return 'Added. The interview started; questions will appear in the app under "Needs you".'; }
   tool_change_task(s, a) { this.changeTask(this.byKey(s, a.key).id, a.instruction); return 'The task is being revised.'; }
-  tool_hold_task(s, a) { const t = this.byKey(s, a.key); if (t.col !== 'todo') throw new Error('Only Todo tasks can be held'); this.hold(t.id, a.hold); return a.hold ? 'On hold.' : 'Released.'; }
-  tool_retry_task(s, a) { const t = this.byKey(s, a.key); if (!t.error) throw new Error('This task has no error'); this.retry({ taskId: t.id }); return 'Retrying.'; }
+  tool_hold_task(s, a) { const t = this.open(this.byKey(s, a.key)); if (t.col !== 'todo') throw new Error('Only Todo tasks can be held'); this.hold(t.id, a.hold); return a.hold ? 'On hold.' : 'Released.'; }
+  tool_retry_task(s, a) { const t = this.open(this.byKey(s, a.key)); if (!t.error) throw new Error('This task has no error'); this.retry({ taskId: t.id }); return 'Retrying.'; }
 
   allow(projectId, cmd) {
     const p = this.project(projectId);
     if (!isAllowed(cmd, p.allowed)) this.db.update('projects', projectId, { allowed_commands: JSON.stringify([...p.allowed, cmd]) });
   }
-  hold(id, on) { this.setTask(id, { on_hold: on ? 1 : 0 }); this.log(id, 'You', on ? 'Hold' : 'Release hold'); this.changed(); this.pump(); }
+  hold(id, on) { this.open(this.task(id)); this.setTask(id, { on_hold: on ? 1 : 0 }); this.log(id, 'You', on ? 'Hold' : 'Release hold'); this.changed(); this.pump(); }
   stopTask(id) {
     this.setTask(id, { error: 'You stopped this task' });
     for (const s of this.db.all(`SELECT * FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, id)) {
@@ -210,6 +219,53 @@ class Tracker extends EventEmitter {
     }
     this.cancelPermissions(id); this.log(id, 'You', 'Stop'); this.changed();
   }
+  // ---------- Close and reopen ----------
+  // Stops the item's sessions and cancels its open questions. `col` picks the task's or the interview's rows.
+  shutDown(id, col) {
+    const sessions = col === 'task_id' ? `SELECT id FROM sessions WHERE task_id=? AND status IN ${ACTIVE}` : `SELECT id FROM sessions WHERE requirement_id=? AND task_id IS NULL AND kind<>'chat' AND status IN ${ACTIVE}`;
+    for (const s of this.db.all(sessions, id)) { this.db.update('sessions', s.id, { status: 'done' }); const p = this.procs.get(s.id); if (p) p.kill(); }
+    this.cancelPermissions(id, col);
+    this.db.run(`UPDATE questions SET status='cancelled' WHERE ${col}=? AND status='open'`, id);
+  }
+  closeTask(id) {
+    const t = this.task(id);
+    if (t.closed_at) throw new Error('This task is already closed');
+    if (t.col !== 'todo') throw new Error('Only Todo tasks can be closed');
+    if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
+    this.db.tx(() => {
+      this.shutDown(id, 'task_id');
+      this.db.run('DELETE FROM task_dependencies WHERE depends_on_id=?', id);
+      this.setTask(id, { closed_at: now() });
+      this.log(id, 'You', 'Close');
+    });
+    this.changed(); this.pump();
+  }
+  reopenTask(id) {
+    const t = this.task(id);
+    if (!t.closed_at) throw new Error('This task is not closed');
+    if (this.busy.has(id)) throw new Error('The task is being processed, try again shortly');
+    this.setTask(id, { closed_at: null }); this.log(id, 'You', 'Reopen');
+    this.changed(); this.pump();
+  }
+  closeRequest(id) {
+    const r = this.request(id);
+    if (r.status === 'closed') throw new Error('This request is already closed');
+    if (r.status === 'planned' || this.db.get('SELECT 1 FROM tasks WHERE requirement_id=?', id)) throw new Error('This request already has tasks');
+    this.db.tx(() => {
+      this.shutDown(id, 'requirement_id');
+      this.db.update('requirements', id, { status: 'closed', closed_at: now() });
+    });
+    this.changed(); this.pump();
+  }
+  reopenRequest(id) {
+    const r = this.request(id);
+    if (r.status !== 'closed') throw new Error('This request is not closed');
+    this.db.tx(() => {
+      this.db.update('requirements', id, { status: 'interviewing', error: null, closed_at: null });
+      this.newSession('interview', { project_id: r.project_id, requirement_id: id }, P.interview(this.requestText(id), this.project(r.project_id).allowed));
+    });
+    this.changed(); this.pump();
+  }
   cancelPermissions(id, col = 'task_id') {
     for (const q of this.db.all(`SELECT id FROM questions WHERE ${col}=? AND kind='permission' AND status='open'`, id)) {
       this.db.update('questions', q.id, { status: 'cancelled' });
@@ -217,6 +273,8 @@ class Tracker extends EventEmitter {
     }
   }
   retry({ taskId, requirementId }) {
+    if (taskId) this.open(this.task(taskId));
+    else if (this.request(requirementId).status === 'closed') throw new Error('This request is closed');
     const s = taskId ? this.db.get('SELECT * FROM sessions WHERE task_id=? ORDER BY id DESC LIMIT 1', taskId)
       : this.db.get("SELECT * FROM sessions WHERE requirement_id=? AND kind='interview' ORDER BY id DESC LIMIT 1", requirementId);
     if (s && this.procs.has(s.id)) throw new Error('The previous session is still stopping, try again in a few seconds');
@@ -312,11 +370,11 @@ class Tracker extends EventEmitter {
       for (const s of this.db.all("SELECT * FROM sessions WHERE project_id=? AND status='waiting'", pid)) this.deliver(s);
       for (const s of this.db.all("SELECT * FROM sessions WHERE project_id=? AND status='queued' ORDER BY id", pid)) {
         const exec = s.kind === 'execute';
-        if (this.procs.has(s.id) || running(pid, exec) >= (exec ? 1 : 2)) continue;
+        if (this.procs.has(s.id) || running(pid, exec) >= (exec ? 1 : 2) || this.isClosed(s)) continue;
         if (s.task_id && !exec && this.task(s.task_id).on_hold) continue;
         this.launch(s, p);
       }
-      for (const row of this.db.all("SELECT id FROM tasks WHERE project_id=? AND col='todo' AND error IS NULL AND on_hold=0 ORDER BY id", pid)) {
+      for (const row of this.db.all("SELECT id FROM tasks WHERE project_id=? AND col='todo' AND closed_at IS NULL AND error IS NULL AND on_hold=0 ORDER BY id", pid)) {
         const t = this.task(row.id), ids = { project_id: pid, requirement_id: t.requirement_id, task_id: t.id };
         if (this.db.get(`SELECT 1 FROM sessions WHERE task_id=? AND status IN ${ACTIVE}`, t.id) || this.openQ(t)) continue;
         if (t.need_refine) {
@@ -375,7 +433,7 @@ class Tracker extends EventEmitter {
       }
       // While git was running, the user may have held or stopped the task.
       const cur = this.task(t.id);
-      if (cur.on_hold || cur.error || cur.col !== 'todo' || cur.spec_version !== t.spec_version) return;
+      if (cur.on_hold || cur.error || cur.closed_at || cur.col !== 'todo' || cur.spec_version !== t.spec_version) return;
       fs.mkdirSync(this.inbox(t), { recursive: true });
       this.db.run('UPDATE task_specs SET locked_at=? WHERE task_id=? AND version=?', now(), t.id, t.spec_version);
       this.setTask(t.id, { col: 'doing', branch, worktree, fail_count: 0 });
@@ -490,6 +548,8 @@ class Tracker extends EventEmitter {
     }
     if (bad.length) throw new Error(`No task was created. Fix these and call again:\n${bad.join('\n')}`);
     const made = this.db.tx(() => {
+      // The user may have closed the request while the diagrams were being checked.
+      if (this.request(s.requirement_id).status === 'closed') throw new Error('This request is closed. End your turn.');
       if (this.db.get('SELECT 1 FROM tasks WHERE requirement_id=?', s.requirement_id)) throw new Error('This request was already split into tasks');
       const p = this.project(s.project_id); let no = p.next_no; const ids = [];
       a.tasks.forEach((x, i) => {
@@ -513,7 +573,10 @@ class Tracker extends EventEmitter {
     const { spec, bad } = await this.cleanSpec(a, s.project_id);
     if (bad.length) throw new Error(`Not saved. Fix these and call again:\n${bad.join('\n')}`);
     this.db.tx(() => {
-      const v = this.task(t.id).spec_version + 1;
+      const cur = this.task(t.id);
+      if (cur.closed_at) throw new Error('This task is closed. End your turn.');
+      if (cur.col !== 'todo') throw new Error('The spec is locked');
+      const v = cur.spec_version + 1;
       this.db.insert('task_specs', { task_id: t.id, version: v, spec: JSON.stringify(spec) });
       this.setTask(t.id, { spec_version: v, ...(a.title && String(a.title).trim() ? { title: String(a.title).trim() } : {}) });
       this.log(t.id, 'Claude', `Updated the spec to v${v}`);
@@ -708,8 +771,12 @@ class Tracker extends EventEmitter {
       projects: this.db.all('SELECT * FROM projects ORDER BY name').map((p) => ({ ...p, allowed: JSON.parse(p.allowed_commands), questions: questions.filter((q) => q.project_id === p.id).length + this.db.get("SELECT COUNT(*) n FROM tasks WHERE project_id=? AND col='finished'", p.id).n })),
       questions,
       approvals: this.db.all("SELECT t.*,p.name project FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.col='finished' ORDER BY t.id").map((t) => { const spec = this.spec(t), g = this.gates(t)[3]; return { id: t.id, project_id: t.project_id, project: t.project, key: t.key, title: t.title, summary: t.summary, tcs: spec.testCases.length, passed: this.runs(t).filter((r) => r.passed && r.tc_id !== REGRESSION).length, ready: passed(g), missing: missing(g), busy: this.busy.has(t.id), error: t.merge_error, pr: JSON.parse(t.pr || 'null') }; }),
-      requirements: this.db.all("SELECT * FROM requirements WHERE project_id=? AND status<>'planned' ORDER BY id", projectId ?? 0).map((q) => ({ ...q, images: JSON.parse(q.images) })),
-      tasks: this.db.all('SELECT * FROM tasks WHERE project_id=? ORDER BY id', projectId ?? 0).map((t) => {
+      requirements: this.db.all("SELECT * FROM requirements WHERE project_id=? AND status NOT IN('planned','closed') ORDER BY id", projectId ?? 0).map((q) => ({ ...q, images: JSON.parse(q.images) })),
+      closed: [
+        ...this.db.all('SELECT id,key,title,closed_at FROM tasks WHERE project_id=? AND closed_at IS NOT NULL', projectId ?? 0).map((t) => ({ type: 'task', ...t })),
+        ...this.db.all("SELECT id,content,closed_at FROM requirements WHERE project_id=? AND status='closed'", projectId ?? 0).map((r) => ({ type: 'request', id: r.id, key: null, title: r.content.split('\n')[0].trim(), closed_at: r.closed_at })),
+      ].sort((a, b) => (a.closed_at < b.closed_at ? 1 : a.closed_at > b.closed_at ? -1 : 0)),
+      tasks: this.db.all('SELECT * FROM tasks WHERE project_id=? AND closed_at IS NULL ORDER BY id', projectId ?? 0).map((t) => {
         const spec = this.spec(t), runs = this.runs(t).filter((r) => r.tc_id !== REGRESSION), pr = JSON.parse(t.pr || 'null');
         const g = this.gates(t)[{ todo: 1, doing: 2, finished: 3 }[t.col]] || [];
         return { id: t.id, key: t.key, title: t.title, col: t.col, description: spec.description, label: this.label(t), acs: spec.criteria.length, tcs: spec.testCases.length, passed: runs.filter((r) => r.passed).length,

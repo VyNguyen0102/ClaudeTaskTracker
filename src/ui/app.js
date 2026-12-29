@@ -48,7 +48,7 @@ function leaveEmptyInbox() {
 function render() {
   if (leaveEmptyInbox()) return;
   // The search query belongs to one project: every way of switching projects ends here.
-  if (S.searchProject !== S.project) { delete S.drafts.search; S.searchProject = S.project; }
+  if (S.searchProject !== S.project) { delete S.drafts.search; S.showClosed = false; S.searchProject = S.project; }
   renderSide(); S.view === 'inbox' ? renderInbox() : renderBoard(); renderDrawer(); renderChat(); renderBanners(); loginModal(); if (S.project && S.checked !== S.project) { S.checked = S.project; check(); } }
 const needs = () => S.data.questions.length + S.data.approvals.length;
 function renderSide() {
@@ -138,14 +138,20 @@ function renderBoard() {
   if (!p) return paint($('#main'), `<div class="center"><h2>Add your first project</h2><p>Choose a folder. Claude works inside it, and the app helps you connect it to GitHub.</p><button class="primary" data-act="add-project">Choose folder</button></div>`);
   const reqs = S.data.requirements.map((r) => {
     const n = S.data.questions.filter((q) => q.requirement_id === r.id).length;
-    return `<div class="card"><span class="k">New request</span><div class="d pre">${h(r.content)}</div>${attHtml(r.images)}<div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button></div>` : n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>${S.data.questions.filter((q) => q.requirement_id === r.id && !q.task_id).slice(0, 1).map(inline).join('')}` : '<span class="chip run">Interviewing</span></div>'}</div>`;
+    // Not data-act="close": that is the drawer's close button.
+    const closeReq = ['interviewing', 'error'].includes(r.status) ? `<button data-act="close-req" data-id="${r.id}">Close request</button>` : '';
+    return `<div class="card req" data-req="${r.id}"><span class="k">New request</span><div class="d pre">${h(r.content)}</div>${attHtml(r.images)}<div class="chips">${r.status === 'error' ? `<span class="chip bad">Error</span></div><p class="hint pre">${h(r.error)}</p><div class="row acts">${/^Claude Code is not signed in/.test(r.error) ? '<button class="primary" data-act="login-claude">Claude sign-in</button>' : ''}<button data-act="retry-req" data-id="${r.id}">Retry</button>${closeReq}</div>` : `${n ? `<button class="chip ask" data-act="inbox">${n} to answer</button></div>${S.data.questions.filter((q) => q.requirement_id === r.id && !q.task_id).slice(0, 1).map(inline).join('')}` : '<span class="chip run">Interviewing</span></div>'}${closeReq ? `<div class="row acts">${closeReq}</div>` : ''}`}</div>`;
   }).join('');
+  // Closed tasks and requests, newest close first (the snapshot sorts them). Shown under New request.
+  const closed = S.data.closed || [];
+  if (!closed.length) S.showClosed = false;
+  const closedHtml = closed.length ? `<button class="plain closed-toggle" data-act="toggle-closed" aria-expanded="${S.showClosed ? 'true' : 'false'}">${S.showClosed ? 'Hide' : 'Show'} closed (${closed.length})</button>${S.showClosed ? `<div class="closed-list" data-scroll="closed">${closed.map((c) => `<div class="closed-item" data-type="${h(c.type)}" data-id="${c.id}"><span class="k">${h(c.key || 'Request')}</span><span class="t">${h(c.title)}</span><button data-act="reopen" data-type="${h(c.type)}" data-id="${c.id}">Reopen</button></div>`).join('')}</div>` : ''}` : '';
   const q = S.drafts.search ?? '', filtering = q.trim() !== '';
   paint($('#main'), `<div class="head"><h1>${h(p.name)}</h1>${p.paused ? '<span class="chip ask">Paused</span>' : ''}<input type="search" aria-label="Search tasks" placeholder="Search by key or title" data-draft="search" autocomplete="off" spellcheck="false"><button data-act="pause" data-id="${p.id}">${p.paused ? 'Resume' : 'Pause'}</button><button data-act="settings">Settings</button>${chatBtn()}</div>
   <div class="board" data-scroll="board">${COLS.map(([c, n]) => {
     const all = S.data.tasks.filter((t) => t.col === c), l = filtering ? all.filter((t) => matchTask(t, q)) : all, extra = c === 'todo' ? reqs : '';
     // Todo starts with a sticky New request button, shown even when Todo is empty or the search hides everything.
-    const top = c === 'todo' ? '<button class="primary newreq" data-act="new-req">New request</button>' : '';
+    const top = c === 'todo' ? `<button class="primary newreq" data-act="new-req">New request</button>${closedHtml}` : '';
     const empty = { todo: 'Click "New request" to start.', doing: 'Tasks move here on their own once they are ready.', finished: 'Finished tasks wait here for your approval.', done: 'Merged tasks.' }[c];
     const msg = all.length && !l.length ? '<div class="empty">No matching tasks</div>' : !all.length && !extra ? `<div class="empty">${empty}</div>` : '';
     return `<section class="col c-${c}" data-col="${c}" data-scroll="col-${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${top}${extra}${l.map(card).join('')}${msg}</section>`;
@@ -225,6 +231,7 @@ async function renderDrawer() {
   const acts = [];
   if ((d.col === 'todo' || d.col === 'doing') && !d.busy) acts.push('<button data-act="change">Request change</button>');
   if (d.col === 'todo') acts.push(`<button data-act="hold" data-id="${d.id}" data-on="${d.on_hold ? '' : 1}">${d.on_hold ? 'Release hold' : 'Hold'}</button>`);
+  if (d.col === 'todo' && !d.closed_at) acts.push(`<button data-act="close-task" data-id="${d.id}">Close task</button>`);
   if (d.authError) acts.push('<button class="primary" data-act="login-claude">Claude sign-in</button>');
   if (d.error) acts.push(`<button data-act="retry" data-id="${d.id}">Retry</button>`); else if (d.active) acts.push(`<button data-act="stop" data-id="${d.id}">Stop</button>`);
   if (d.col === 'finished') acts.push(`<button class="danger" data-act="reject">Send back</button><button class="primary" data-act="accept" data-id="${d.id}" ${ready && !d.busy ? '' : 'disabled'}>${d.busy ? 'Merging' : 'Approve and merge'}</button>`);
@@ -298,6 +305,20 @@ const acts = {
   pause() { const p = project(); call('updateProject', p.id, { paused: !p.paused }); },
   hold: (b) => call('hold', +b.dataset.id, !!b.dataset.on), stop: (b) => call('stopTask', +b.dataset.id),
   retry: (b) => call('retry', { taskId: +b.dataset.id }), 'retry-req': (b) => call('retry', { requirementId: +b.dataset.id }),
+  // No confirm dialog: Reopen undoes a close. A rejected call shows its message as an error toast and changes nothing.
+  async 'close-task'(b) {
+    const id = +b.dataset.id, key = S.detail && S.detail.id === id ? S.detail.key : S.data.tasks.find((t) => t.id === id)?.key;
+    await call('closeTask', id);
+    if (S.task === id) { S.task = null; S.detail = null; }
+    toast(`Closed ${key}`); await refresh();
+  },
+  async 'close-req'(b) { await call('closeRequest', +b.dataset.id); toast('Closed request'); await refresh(); },
+  'toggle-closed'() { S.showClosed = !S.showClosed; renderBoard(); },
+  async reopen(b) {
+    const id = +b.dataset.id, item = (S.data.closed || []).find((c) => c.type === b.dataset.type && c.id === id);
+    await call(b.dataset.type === 'task' ? 'reopenTask' : 'reopenRequest', id);
+    toast(item && item.key ? `Reopened ${item.key}` : 'Reopened request'); await refresh();
+  },
   confirm: (b) => call('confirmRun', +b.dataset.id, b.checked), pr: (b) => call('openUrl', b.dataset.id),
   async accept(b) { noteProject(b); b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
   answer: (b) => (noteProject(b), call('answer', +b.dataset.id, b.dataset.value)),

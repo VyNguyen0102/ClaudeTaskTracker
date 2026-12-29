@@ -52,7 +52,9 @@ Automatic when every condition holds and no other task of the project is being b
 
 A workflow is needed with two or more roles or systems, business branches, several states, or async work, retries or rollback.
 
-**Independent review.** A separate read-only Claude session looks for mistakes in the spec. Each issue is either fixed by the spec writer or asked to the user. Later rounds check that earlier issues are solved. After five rounds without passing, the user chooses between fixing it as suggested and continuing.
+**Description format.** Claude writes a task's description in Markdown with the sections `## Goal`, `## Changes`, `## Out of scope` and `## Notes`, in that order. Goal is 1 to 2 sentences. Changes and Notes are bullets, at most 8 each. Out of scope is bullets or `- None`; Notes may be `- None`. Each bullet holds one idea in at most 25 words, with file paths and code names in backticks. The prompts and the tool hints ask for this; the app does not block a description that breaks it.
+
+**Independent review.** A separate read-only Claude session looks for mistakes in the spec. Each issue is either fixed by the spec writer or asked to the user. Later rounds check that earlier issues are solved. A description missing a section or breaking the bullet limits is always a fix issue, also in later rounds. After five rounds without passing, the user chooses between fixing it as suggested and continuing.
 
 When a task enters Doing its spec is **locked**. Changing it sends the task back to Todo and through Gate 1 again.
 
@@ -68,6 +70,8 @@ When a task enters Doing its spec is **locked**. Changing it sends the task back
 | G2-6 | The project's own test command passes, if set |
 | G2-7 | The PR has no conflicts |
 | G2-8 | There is a change summary |
+
+Claude sends the change summary with `request_finish`, as a Markdown bullet list of at most 6 bullets, each at most 25 words. The app does not check the format.
 
 **The app runs the test commands itself.** For UI tests, the test saves images to `CTT_EVIDENCE_DIR` during that run. For the rest, the app draws a terminal image from the real output and keeps the log. A new commit makes old results invalid.
 

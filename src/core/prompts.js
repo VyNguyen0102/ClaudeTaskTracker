@@ -18,6 +18,12 @@ const SYSTEM_CHAT = `You are chatting with the user inside the ClaudeTaskTracker
 ${WORK_RULES}`;
 
 const SPEC_RULES = (allowed) => `Rules for each task spec:
+- description: Markdown, short and easy to scan, with these sections in this order:
+  ## Goal: 1 to 2 sentences.
+  ## Changes: bullets, at most 8 bullets.
+  ## Out of scope: bullets, or "- None".
+  ## Notes: bullets, at most 8 bullets, or "- None".
+  Each bullet holds one idea in at most 25 words. Split long details into more bullets, never a paragraph. Put file paths and code names in backticks.
 - criteria: ids "AC-1", "AC-2"..., each with given, when, then. Measurable, no vague words such as "fast" or "nice".
 - testCases: ids "TC-1"..., at least one per AC, including error and edge cases. Fill title, precondition, steps, expected, criteria.
 - command: one command that runs only that test case; exit code 0 means pass. No && | ; > $ or environment variables. The test may not exist yet, you write it during implementation.
@@ -78,6 +84,7 @@ ${previous}
 - Missing cases: empty data, errors, limits, permissions.
 - Test cases that do not prove their AC, or commands that pass even when the code is wrong.
 - The workflow decision, and whether the diagram matches the ACs.
+- The description format: Markdown sections Goal, Changes, Out of scope and Notes in that order; at most 8 bullets in Changes and in Notes; at most 25 words per bullet. A description missing one of the sections, or breaking the bullet limits, is a fix issue, even on re-review.
 
 Report only problems that could make the product wrong, not style. Report everything you find in this one review. Call submit_review exactly once: passed=true when there are no problems, otherwise list issues. Use type "question" only when the user must decide, with options and a recommendation; use "fix" when the spec writer can fix it.`,
   execute: (t, spec, branch, main, evidenceInbox, allowed, request) => `Implement this task. You are in its own git worktree, on branch ${branch}, created from ${main}.
@@ -100,7 +107,7 @@ Steps:
 3. Call open_pr. The app pushes and creates the PR; do not push or use gh yourself.
 4. Call run_test_cases. The app runs the commands and stores the screenshots. For test cases with manualReason, save an image to ${evidenceInbox} and call attach_evidence.
 5. If a test fails, fix the code, commit and run again. Every new commit needs the tests to run again.
-6. Call request_finish with a short summary. If the app lists missing items, handle them and call again. When it says the task moved to Finished, end your turn.
+6. Call request_finish with a short summary of the changes, written as a Markdown bullet list: at most 6 bullets, at most 25 words each. If the app lists missing items, handle them and call again. When it says the task moved to Finished, end your turn.
 
 If the PR conflicts: git fetch origin, git merge origin/${main}, resolve the conflicts, commit and run the tests again.`,
   revised: (t, spec) => `The task's requirement was updated and locked again. New spec:

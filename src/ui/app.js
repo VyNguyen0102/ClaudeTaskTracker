@@ -146,7 +146,7 @@ function renderBoard() {
     const all = S.data.tasks.filter((t) => t.col === c), l = filtering ? all.filter((t) => matchTask(t, q)) : all, extra = c === 'todo' ? reqs : '';
     const empty = { todo: 'Click "New request" to start.', doing: 'Tasks move here on their own once they are ready.', finished: 'Finished tasks wait here for your approval.', done: 'Merged tasks.' }[c];
     const msg = all.length && !l.length ? '<div class="empty">No matching tasks</div>' : !all.length && !extra ? `<div class="empty">${empty}</div>` : '';
-    return `<section class="col c-${c}" data-col="${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${extra}${l.map(card).join('')}${msg}</section>`;
+    return `<section class="col c-${c}" data-col="${c}" data-scroll="col-${c}"><h2><i></i>${n} <b>${filtering ? `${l.length}/${all.length}` : all.length}</b></h2>${extra}${l.map(card).join('')}${msg}</section>`;
   }).join('')}</div>`);
   layoutBanners(); // a repaint drops the board's bottom padding
 }

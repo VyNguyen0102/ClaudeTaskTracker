@@ -20,7 +20,7 @@ npm start
 ## How it works
 
 1. **Add project** and choose a folder. Follow the banner until it disappears.
-2. **New request**: describe what you want. Drop or paste screenshots into it.
+2. **New request** (the button at the top of the Todo column): describe what you want. Drop or paste screenshots into it.
 3. **Needs you** collects everything that waits for you. Each question has a suggested answer, and **Accept all suggestions** takes them all at once.
 4. Tasks build themselves. Finished tasks also appear in **Needs you**, with test results and screenshots. Click **Approve and merge**, or **Send back** from the task.
 5. **Chat** (Cmd+J) talks to Claude in the project folder, for anything without a button. It takes images too.

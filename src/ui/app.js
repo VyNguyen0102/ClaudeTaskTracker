@@ -313,6 +313,21 @@ const acts = {
   remove() { modal(`<h2>Remove this project from the app?</h2><p>Its cards and history are deleted from the app. Code in the folder and PRs on GitHub stay as they are.</p><div class="end"><button data-act="cancel">Cancel</button><button class="danger" data-act="do-remove">Remove project</button></div>`); },
   async 'do-remove'() { await call('removeProject', S.project); closeModal(); S.project = null; S.task = null; refresh(); },
 };
+// A click outside the detail panel closes it. Both the press and the release must be outside the panel and
+// outside any open dialog. This runs in the capture phase, before an action can repaint and detach the target.
+// Card clicks are left to the 'open' action, which switches the panel to that task.
+// When press and release hit different elements, the click goes to their common ancestor, so the release is
+// recorded on pointerup. Clicks without a press (keyboard, .click()) never close the panel.
+const keepsDrawer = (t) => !!t.closest?.('#drawer, dialog[open]');
+let press = null;
+document.addEventListener('pointerdown', (e) => { press = { inside: keepsDrawer(e.target) }; }, true);
+document.addEventListener('pointerup', (e) => { if (press && keepsDrawer(e.target)) press.inside = true; }, true);
+document.addEventListener('pointercancel', () => { press = null; }, true);
+document.addEventListener('click', (e) => {
+  const p = press; press = null;
+  if (!p || p.inside || !S.task || keepsDrawer(e.target) || e.target.closest?.('.card[data-id], [data-act="open"]')) return;
+  acts.close();
+}, true);
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && acts[b.dataset.act]) Promise.resolve(acts[b.dataset.act](b)).catch(() => {}); });
 document.addEventListener('input', (e) => {
   if (!e.target.dataset.draft) return;

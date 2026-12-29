@@ -12,6 +12,7 @@
     "test:banners": "node --test --test-concurrency=1 test/banner-stack/*.test.js",
     "test:working-crab": "node --test --test-concurrency=1 test/working-crab/*.test.js",
     "test:new-request-button": "node --test --test-concurrency=1 test/new-request-button/*.test.js",
+    "test:drawer-outside": "node --test --test-concurrency=1 test/drawer-outside/*.test.js",
     "pack": "electron-packager . ClaudeTaskTracker --platform=darwin --out=dist --overwrite --app-bundle-id=local.claudetasktracker --ignore=^/test --ignore=^/docs --ignore=^/dist"
   },
   "devDependencies": {

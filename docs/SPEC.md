@@ -32,8 +32,14 @@ stateDiagram-v2
     Doing --> Todo: Requirement is wrong or changed
     Finished --> Doing: Sent back, does not meet the requirement
     Finished --> Todo: Sent back, requirement changed
+    Todo --> Closed: The user closes it
+    Closed --> Todo: The user reopens it, Gate 1 again
     Done --> [*]
 ```
+
+A request is `interviewing` until Claude splits it into tasks (`planned`). A failed interview sets it to `error`. A request in `interviewing` or `error` can be closed and reopened.
+
+**Close.** The user can close a Todo task (`closeTask`) or a request that has no tasks yet (`closeRequest`). Closing sets `closed_at`, stops the item's sessions, cancels all its open questions (waiting permission callers get a deny) and logs `Close`. A closed task keeps `col='todo'`, and links where other tasks depend on it are deleted. Closed items leave the board and the chat's `get_board`; `snapshot().closed` lists them newest first as `{ type, id, key, title, closed_at }` (a request has no key, its title is its first line). Gate 1, the session queue and resume on restart skip them. Change, Hold, Retry and the chat tools reject them, and `create_tasks` or `update_task_spec` calls still in flight write nothing. `reopenTask` clears `closed_at`, logs `Reopen` and sends the task through Gate 1 again; removed dependency links stay removed. `reopenRequest` sets the request back to `interviewing` and starts a new interview with the full request text and images. No MCP tool can close or reopen.
 
 ## 4. Gate 1: Todo to Doing
 

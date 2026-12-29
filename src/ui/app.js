@@ -211,7 +211,7 @@ function tabBody(d) {
   if (S.tab === 'req') {
     const n = { todo: 1, doing: 2, finished: 3 }[d.col];
     return `${n ? `<h3>${['', 'Needed to enter Doing', 'Needed to enter Finished', 'Needed to enter Done'][n]}</h3><div class="box">${gateHtml(d.gates[n])}</div>` : ''}
-    <h3>Description</h3><div class="pre">${h(s.description)}</div>${d.summary ? `<h3>Change summary</h3><div class="pre">${h(d.summary)}</div>` : ''}<h3>Original request</h3><div class="pre lbl">${h(d.requirement)}</div>${attHtml(d.requirementImages)}`;
+    <h3>Description</h3><div class="md">${renderMarkdown(s.description)}</div>${d.summary ? `<h3>Change summary</h3><div class="md">${renderMarkdown(d.summary)}</div>` : ''}<h3>Original request</h3><div class="pre lbl">${h(d.requirement)}</div>${attHtml(d.requirementImages)}`;
   }
   if (S.tab === 'ac') return s.criteria.map((a) => `<h3>${h(a.id)}</h3><div class="box"><p><span class="lbl">Given</span> ${h(a.given)}</p><p><span class="lbl">When</span> ${h(a.when)}</p><p><span class="lbl">Then</span> ${h(a.then)}</p></div>${s.testCases.filter((t) => t.criteria.includes(a.id)).map((t) => `<div class="box"><b>${h(t.id)} ${h(t.title)}</b><p><span class="lbl">Precondition:</span> ${h(t.precondition)}</p><p class="pre"><span class="lbl">Steps:</span> ${h(t.steps)}</p><p><span class="lbl">Expected:</span> ${h(t.expected)}</p>${t.manualReason ? `<p><span class="lbl">Cannot be automated:</span> ${h(t.manualReason)}</p>` : `<pre>${h(t.command)}</pre>`}</div>`).join('')}`).join('');
   if (S.tab === 'flow') return `<p>${s.workflow.needed ? '' : 'This task does not need a workflow. '}${h(s.workflow.reason)}</p>${s.workflow.needed ? '<div id="flow"></div>' : ''}`;

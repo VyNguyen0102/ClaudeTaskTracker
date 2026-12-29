@@ -5,7 +5,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test --test-force-exit test/*.test.js test/search/*.test.js test/prompts-description/*.test.js",
+    "test": "node --test --test-force-exit test/*.test.js test/search/*.test.js test/markdown/*.test.js test/prompts-description/*.test.js",
     "test:ui": "node test/ui-shots.js",
     "test:board-search": "node --test --test-concurrency=1 test/board-search/*.test.js",
     "test:board-scroll": "node --test --test-concurrency=1 test/board-scroll/*.test.js",
@@ -16,6 +16,7 @@
     "test:evidence-viewer": "node --test --test-concurrency=1 test/evidence-viewer/*.test.js",
     "test:evidence-arrows": "node --test --test-concurrency=1 test/evidence-arrows/*.test.js",
     "test:evidence-panel": "node --test --test-concurrency=1 test/evidence-panel/*.test.js",
+    "test:markdown-view": "node --test --test-concurrency=1 test/markdown-view/*.test.js",
     "pack": "electron-packager . ClaudeTaskTracker --platform=darwin --out=dist --overwrite --app-bundle-id=local.claudetasktracker --ignore=^/test --ignore=^/docs --ignore=^/dist"
   },
   "devDependencies": {

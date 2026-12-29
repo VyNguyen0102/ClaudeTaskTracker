@@ -240,8 +240,15 @@ const takeAtts = (key) => { const l = S.att[key] || []; delete S.att[key]; retur
 // Where dropped or pasted images go: the open dialog, else the chat, else a new request.
 const attTarget = (el) => { const m = $('#modal'), k = m.open ? $('[data-atts]', m)?.dataset.atts : null; return m.open ? k : el?.closest?.('#chat') ? 'chat' + S.project : 'req' + S.project; };
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-function modal(html, wide) { const m = $('#modal'); m.className = wide ? 'wide' : ''; m.innerHTML = html; m._html = null; loadThumbs(m); if (!m.open) m.showModal(); $('textarea,input', m)?.focus(); }
+function modal(html, cls = '') { const m = $('#modal'); m.className = cls; m.innerHTML = html; m._html = null; loadThumbs(m); if (!m.open) m.showModal(); $('textarea,input', m)?.focus(); }
 const closeModal = () => $('#modal').close();
+const viewerHtml = (src, alt) => `<img src="${h(src)}" alt="${h(alt)}"><div class="end"><button data-act="close-viewer">Close</button></div>`;
+// Image viewers (dialog.viewer) close on the backdrop only when the press and the release both land outside
+// the dialog's box. The padding belongs to the dialog. Form dialogs never close on the backdrop.
+const outsideBox = (d, e) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+let viewerPress = null;
+document.addEventListener('pointerdown', (e) => { const d = e.target.closest?.('dialog.viewer[open]'); viewerPress = d && e.target === d && outsideBox(d, e) ? d : null; }, true);
+document.addEventListener('click', (e) => { const d = viewerPress; viewerPress = null; if (d && d.open && e.target === d && outsideBox(d, e)) d.close(); });
 function openTask(id, tab) { S.task = id; S.detail = null; S.tab = tab || 'req'; refresh(); }
 const project = () => S.data.projects.find((p) => p.id === S.project);
 
@@ -262,10 +269,16 @@ const acts = {
   async accept(b) { noteProject(b); b.disabled = true; try { const r = await call('accept', +b.dataset.id); toast(r?.conflict ? 'The PR conflicts with newer changes. Claude is resolving it and will bring the task back.' : 'PR merged'); } finally { refresh(); } },
   answer: (b) => (noteProject(b), call('answer', +b.dataset.id, b.dataset.value)),
   async send(b) { noteProject(b); const k = 'q' + b.dataset.id; await call('answer', +b.dataset.id, S.drafts[k] || ''); delete S.drafts[k]; },
-  image: async (b) => modal(`<img src="${S.images[b.dataset.id] || await call('image', +b.dataset.id)}" alt="Test evidence"><div class="end"><button data-act="cancel">Close</button></div>`, true),
+  image: async (b) => modal(viewerHtml(S.images[b.dataset.id] || await call('image', +b.dataset.id), 'Test evidence'), 'wide viewer'),
   'pick-att'(b) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/gif,image/webp'; i.multiple = true; i.onchange = () => attach(b.dataset.key, [...i.files]); i.click(); },
   'drop-att'(b) { const k = b.dataset.key, id = +b.dataset.id; S.att[k] = (S.att[k] || []).filter((x) => x !== id); showAtts(k); return call('removeImage', id); },
-  async 'view-att'(b) { const u = S.thumbs[b.dataset.id] || await call('attachment', +b.dataset.id); const m = $('#modal'); if (m.open) { const w = document.createElement('dialog'); w.className = 'wide'; w.innerHTML = `<img src="${u}" alt="Attached image">`; w.onclick = () => w.close(); w.onclose = () => w.remove(); document.body.append(w); return w.showModal(); } modal(`<img src="${u}" alt="Attached image"><div class="end"><button data-act="cancel">Close</button></div>`, true); },
+  // Over an open form the viewer is a second dialog, so the form keeps its text and attachments.
+  async 'view-att'(b) {
+    const u = S.thumbs[b.dataset.id] || await call('attachment', +b.dataset.id);
+    const m = $('#modal'); if (m.open) { const w = document.createElement('dialog'); w.className = 'wide viewer nested'; w.innerHTML = viewerHtml(u, 'Attached image'); w.onclose = () => w.remove(); document.body.append(w); return w.showModal(); }
+    modal(viewerHtml(u, 'Attached image'), 'wide viewer'); },
+  // Closes only the viewer that holds the button: the nested one, or #modal.
+  'close-viewer': (b) => b.closest('dialog')?.close(),
   cancel: closeModal,
   suggested: (b) => { S.lastProject = +b.dataset.id; return call('answerSuggested', +b.dataset.id); },
   change() { modal(`<h2>Request a change</h2><textarea id="chg" rows="5" aria-label="Change" placeholder="What should be different?"></textarea>${attBox('task' + S.task)}<p class="hint">Claude updates the spec, has it reviewed, then builds it. You can drop or paste images here.</p><div class="end">${addBtn('task' + S.task)}<span class="grow"></span><button data-act="cancel">Cancel</button><button class="primary" data-act="do-change">Send</button></div>`); },

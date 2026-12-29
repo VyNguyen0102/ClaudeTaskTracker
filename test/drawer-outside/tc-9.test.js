@@ -11,11 +11,15 @@ test('TC-9: Clicks in the image viewer over a dialog keep the panel', { timeout:
   const thumb = page.locator('#modal [data-act=view-att]');
   await thumb.waitFor();
 
-  // Click the image: the viewer closes itself.
+  // Click the image: the viewer stays. Its Close button closes it.
   await thumb.click();
   await page.locator(`${viewer} img`).waitFor();
   await expectOpen(page, 'CTT-1');
   await page.locator(`${viewer} img`).click();
+  await page.waitForTimeout(300);
+  assert.ok(await page.evaluate((sel) => !!document.querySelector(sel), viewer), 'a click on the image keeps the viewer');
+  await expectOpen(page, 'CTT-1');
+  await page.locator(`${viewer} button`, { hasText: 'Close' }).click();
   await page.locator(viewer).waitFor({ state: 'detached' });
   await expectOpen(page, 'CTT-1');
   assert.ok(await page.evaluate(() => document.querySelector('#modal').open), '#modal is still open');

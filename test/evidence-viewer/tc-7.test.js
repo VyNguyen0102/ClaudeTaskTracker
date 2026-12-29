@@ -4,7 +4,7 @@ const { withApp, MAIN, isOpen, openEvidence } = require('./helpers');
 
 test('TC-7: Click in the dialog padding keeps the viewer open', { timeout: 120000 }, () => withApp(async ({ page, shot }) => {
   await openEvidence(page);
-  const r = await page.evaluate((s) => { const d = document.querySelector(s), b = d.getBoundingClientRect(), c = d.querySelector('button').getBoundingClientRect(); return { left: b.left, top: b.top, btnLeft: c.left, btnMid: c.top + c.height / 2 }; }, MAIN);
+  const r = await page.evaluate((s) => { const d = document.querySelector(s), b = d.getBoundingClientRect(), c = d.querySelector('[data-act="close-viewer"]').getBoundingClientRect(); return { left: b.left, top: b.top, btnLeft: c.left, btnMid: c.top + c.height / 2 }; }, MAIN);
 
   // Inside the padding: the hit is the dialog element itself, like the backdrop, but inside its box.
   const pad = { x: r.left + 8, y: r.top + 8 };
